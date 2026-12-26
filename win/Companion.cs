@@ -107,7 +107,7 @@ partial class Pet
             nextCheck = ticks + 60;
             CheckScene();
         }
-        if (away || !o.Talk || Quiet || busy || running || chasing || ttl != 0 || dialog != null)
+        if (away || !o.Talk || Quiet || busy || running || agentRunning || chasing || ttl != 0 || dialog != null)
             return false;
         if (returned && ticks - lastWelcome > 900)
         {

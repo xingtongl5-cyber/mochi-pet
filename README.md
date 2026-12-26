@@ -7,7 +7,7 @@
 - **最新版本下载 / 更新页**：[点击打开 GitHub Releases 最新版](https://github.com/xingtongl5-cyber/mochi-pet/releases/latest)
 - **全部历史版本**：[查看所有 Releases](https://github.com/xingtongl5-cyber/mochi-pet/releases)
 - **软件内一键直接更新（已默认绑定本仓库，免配置）**：
-  1. 右键桌宠打开「团子小屋」，点击左侧栏底部 **「检查更新 v0.4.0」**；或进入 **「偏好设置 → 应用更新」** 点击 **「检查并更新」**。
+  1. 右键桌宠打开「团子小屋」，点击左侧栏底部 **「检查更新 v0.5.0」**；或进入 **「偏好设置 → 应用更新」** 点击 **「检查并更新」**。
   2. 软件自动请求 GitHub Releases API 对比版本号，发现新版后展示更新说明。
   3. 点击确认即可自动下载 `Mochi-Windows.zip`、校验并原地替换程序（失败自动回滚 `Mochi.exe.old`），随后自动重启进入新版本。
   4. 也可直接点击 **「打开发布页」** 在浏览器查看完整更新日志。
@@ -21,7 +21,8 @@
 | 桌面高频互动与物理 | 借鉴 VPet 与 Shimeji：鼠标头顶轻扫「摸头杀」与飘心粒子、分部位触摸、悬停 6 键快捷条、拖到其他窗口标题栏上方稳稳坐上去（窗口移动跟随、关闭自动落回）、拖高松手重力回落、贴边偷看、任务栏自主散步、WASAPI 听歌自动律动跳舞、零钩子工作陪伴打气与一键鼠标穿透。 |
 | 亲密度与轻度养成 | Lv.1–Lv.20 成长称号体系、心情/饱腹/小鱼干小卖部（鲷鱼烧/热牛奶/猫薄荷）、每日签到奖励与可选「纯陪伴无负担模式」。 |
 | Sequoia 磨砂设置面板 | 720 x 500 独立设备像素布局，支持跟随系统 / 浅色 / 深色主题与 Windows 合成器磨砂效果；系统关闭透明效果或不支持时自动降级为不透明实色界面。 |
-| AI 对话与多步电脑操作 | 兼容 OpenAI Chat Completions 接口，支持多轮上下文、AI 拆解多步任务（预览授权后执行，按 `Esc` 随时中止）、自定义本地应用/文件夹快捷指令与定时/专注提醒。 |
+| AI 自主操控电脑（参考 Kalino） | 参考开源项目 [anycua/kalino](https://github.com/anycua/kalino)（Apache-2.0）原生移植到 `.NET 4.8`：支持 `shell:AppsFolder` 开始菜单全量应用索引、`DWMWA_CLOAKED` 窗口枚举与 `AttachThreadInput` 可靠置顶、后台线程 UI Automation 控件树读取、`SendInput` 逻辑坐标键鼠与 `KEYEVENTF_UNICODE` 中文输入、UAC 安全桌面与 UIPI 管理员权限预检、三层敏感安全闸门（发送/删除/支付与危险命令强制二次确认 + 计算器数字键盘删除豁免），以及视觉/纯控件多步规划循环（按 `Esc` 随时急停）。 |
+| AI 对话与定时提醒 | 兼容 OpenAI Chat Completions 接口，支持多轮上下文、聊天内零 Token 快捷连招（「打开微信 / 切换到浏览器 / 按下ctrl+c / 输入文字」）、自定义本地应用/文件夹快捷指令与定时/专注提醒。 |
 | 语音输入与朗读 | 支持本机 Kalino（QVoice WebSocket）语音、Windows 中文离线语音识别、系统听写（Win+H）及中文语音朗读回复。 |
 | 免服务器一键加好友 | 跨网默认走开源公共中继 `https://ntfy.sh` + 本地端到端 ECDH/AES-256 加密，只需发 8 位邀请码（如 `MOCHI-XXXX-XXXX`）3 秒自动互加，支持「戳一戳」与送小鱼；局域网默认免配置自动发现（亦支持自建中继或私密房间码）。 |
 | 应用内在线更新 | 原生 .NET 接入 GitHub Releases（含共享 IP 触发 API 限流时的 `github.com/releases/latest` 免限流兜底），一键检查、下载、替换并自动重启。 |

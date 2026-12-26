@@ -177,7 +177,7 @@ partial class Pet
         if (!IsVisible)
             return;
         // 1. WASAPI playback peak detector for music rhythm dance (no mic/recording).
-        if (o.MusicDance && !chasing && !falling && !running && !busy && !Quiet && dialog == null)
+        if (o.MusicDance && !chasing && !falling && !running && !agentRunning && !busy && !Quiet && dialog == null)
         {
             float peak = audioMeter.Peak();
             if (peak > 0.06f)
@@ -564,7 +564,7 @@ partial class Pet
 
     void MaybeStartPatrol()
     {
-        if (!o.Patrol || o.Eco || away || Quiet || busy || running || chasing || falling || patrolling ||
+        if (!o.Patrol || o.Eco || away || Quiet || busy || running || agentRunning || chasing || falling || patrolling ||
             sideHidden != 0 || dockedHwnd != IntPtr.Zero || dialog != null || !IsVisible ||
             ticks < nextPatrolTick)
             return;

@@ -137,6 +137,68 @@ partial class Pet
     void Tools()
     {
         var p = Panel("电脑操作");
+        var aiGroup = Group(p, "AI 自主操控 · 参考 Kalino 引擎");
+        var taskBox = Edit("", 400);
+        taskBox.MinHeight = 42;
+        taskBox.MaxHeight = 76;
+        taskBox.TextWrapping = TextWrapping.Wrap;
+        taskBox.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        taskBox.ToolTip = "例：打开记事本并写一段今日待办，或切换到浏览器搜索天气";
+        var taskWrap = new StackPanel { Margin = new Thickness(12, 8, 12, 8) };
+        taskWrap.Children.Add(
+            Txt("支持任意开始菜单应用、UI Automation 控件树、SendInput 模拟键鼠与敏感操作二次确认（按 Esc 随时急停）",
+                11, Soft));
+        taskBox.Margin = new Thickness(0, 6, 0, 8);
+        taskWrap.Children.Add(taskBox);
+        var probeText = Txt("", 11, Soft);
+        probeText.Margin = new Thickness(0, 6, 0, 0);
+        probeText.Visibility = Visibility.Collapsed;
+        var runBtn = Btn("AI 执行任务", () => StartDesktopAgent(taskBox.Text), Teal, "#FFFFFF");
+        var probeBtn = Btn("探测桌面控件",
+                           async () =>
+                           {
+                               probeText.Visibility = Visibility.Visible;
+                               probeText.Text = "正在读取后台窗口 UIA 控件树与开始菜单应用…";
+                               string summary = await Task.Run(() =>
+                               {
+                                   bool secure = DesktopAccess.IsSecureDesktop();
+                                   var wins = DesktopApps.ListWindows(false, 8);
+                                   int appCount = DesktopApps.ListStartMenuApps().Count;
+                                   if (wins.Count == 0)
+                                       return "安全桌面：" + (secure ? "是" : "否") +
+                                              "  ·  开始菜单已索引 " + appCount + " 个应用  ·  暂无其他可见窗口";
+                                   var target = wins[0];
+                                   bool admin = DesktopAccess.IsWindowElevated(target.Hwnd);
+                                   var ctrls = DesktopControls.SnapshotWindowControls(target.Hwnd, 16, 450);
+                                   string preview = ctrls.Count == 0
+                                                        ? "暂未发现命名交互控件"
+                                                        : string.Join(" / ", ctrls.Take(5).Select(
+                                                              c => "[" + c.RefId + "] " +
+                                                                   (string.IsNullOrEmpty(c.Label) ? c.Role : c.Label)));
+                                   return "目标窗口：" + target.App + " | " + target.Title +
+                                          "  (" + (admin ? "管理员受限" : "可正常操控") + ")\n" +
+                                          "已索引开始菜单应用 " + appCount + " 个  ·  识别控件 " + ctrls.Count +
+                                          " 个：" + preview;
+                               });
+                               probeText.Text = summary;
+                           },
+                           Mint, Ink);
+        var aiRow = Row(runBtn, probeBtn);
+        if (running || agentRunning)
+            aiRow.Children.Add(Btn("停止操控", StopDesktopAgent, Apricot, Ink));
+        taskWrap.Children.Add(aiRow);
+        taskWrap.Children.Add(probeText);
+        AddLine(aiGroup, taskWrap);
+        var visToggle = Toggle(null, "发送当前桌面缩略图给视觉模型（关闭则纯 UIA 控件模式）", o.ControlVision);
+        visToggle.Checked += (s, e) => { o.ControlVision = true; SaveQuiet(); };
+        visToggle.Unchecked += (s, e) => { o.ControlVision = false; SaveQuiet(); };
+        Setting(aiGroup, "视觉模式（附带截图）", "关闭后仅发送窗口与 UIA 控件名称，适配纯文本模型", visToggle);
+        var stepToggle = Toggle(null, "AI 自主操控每一步执行前均弹窗确认", o.ControlConfirmEveryStep);
+        stepToggle.Checked += (s, e) => { o.ControlConfirmEveryStep = true; SaveQuiet(); };
+        stepToggle.Unchecked += (s, e) => { o.ControlConfirmEveryStep = false; SaveQuiet(); };
+        Setting(aiGroup, "每步都弹窗确认", "默认仅在发送、删除、支付与危险命令前强制二次确认", stepToggle);
+
+        Label(p, "本地零 Token 快捷操作");
         var tabs = new Grid();
         int prevIndex=-1;
         p.Children.Add(tabs);
@@ -168,24 +230,20 @@ partial class Pet
         render(0);
         p.Children.Add(Row(Btn("快捷任务与提醒", Routines, Mint, Ink, "\uE823"),
                            Btn("用语音下指令", Chat, Apricot, Ink, "\uE720")));
-        if (running)
-            ButtonFor(p, "停止剩余操作", () => stop = true);
-        Label(p, "选择已打开的窗口 · 标题只在本机显示");
+        if (running || agentRunning)
+            ButtonFor(p, "停止剩余操作", StopDesktopAgent);
+        Label(p, "选择已打开的窗口 · 已过滤隐藏 UWP 窗口（DWMWA_CLOAKED）");
         var windows = new ComboBox { Padding = new Thickness(6) };
         p.Children.Add(windows);
-        foreach (var proc in Process.GetProcesses())
-            using (proc)
-            try
-            {
-                if (proc.Id != Process.GetCurrentProcess().Id && proc.MainWindowHandle != IntPtr.Zero &&
-                    proc.MainWindowTitle != "")
-                    windows.Items.Add(
-                        new ComboBoxItem { Content = proc.MainWindowTitle,
-                                           Tag = Tuple.Create(proc.Id, proc.MainWindowHandle) });
-            }
-            catch
-            {
-            }
+        foreach (var win in DesktopApps.ListWindows(true, 40))
+        {
+            string label = string.IsNullOrEmpty(win.App) || win.Title.Contains(win.App)
+                               ? win.Title
+                               : win.App + "  ·  " + win.Title;
+            if (win.Minimized)
+                label += " [最小化]";
+            windows.Items.Add(new ComboBoxItem { Content = label, Tag = win });
+        }
         if (windows.Items.Count > 0)
             windows.SelectedIndex = 0;
         var ops = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3,
@@ -199,44 +257,34 @@ partial class Pet
                         var item = windows.SelectedItem as ComboBoxItem;
                         if (item == null)
                             return;
-                        var tag = (Tuple<int, IntPtr>)item.Tag;
+                        var win = (WinInfo)item.Tag;
                         dialog.Close();
                         if (!Allow(op + "  ·  " + item.Content + "？"))
                             return;
                         try
                         {
-                            using (var proc = Process.GetProcessById(tag.Item1))
+                            var h = win.Hwnd;
+                            if (op == "切换到")
+                                DesktopApps.BringToFront(h);
+                            else if (op.StartsWith("靠"))
                             {
-                                var h = proc.MainWindowHandle;
-                                if (h == IntPtr.Zero || h != tag.Item2 ||
-                                    proc.MainWindowTitle != (string)item.Content)
+                                var area = System.Windows.Forms.Screen.FromHandle(h).WorkingArea;
+                                ShowWindowAsync(h, 9);
+                                if (!SetWindowPos(h, IntPtr.Zero,
+                                                  area.Left + (op == "靠左半屏" ? 0 : area.Width / 2),
+                                                  area.Top, area.Width / 2, area.Height, 4))
                                     throw new Exception();
-                                if (op == "切换到")
-                                {
-                                    ShowWindowAsync(h, 9);
-                                    if (!SetForegroundWindow(h))
-                                        throw new Exception();
-                                }
-                                else if (op.StartsWith("靠"))
-                                {
-                                    var area = System.Windows.Forms.Screen.FromHandle(h).WorkingArea;
-                                    ShowWindowAsync(h, 9);
-                                    if (!SetWindowPos(h, IntPtr.Zero,
-                                                      area.Left + (op == "靠左半屏" ? 0 : area.Width / 2),
-                                                      area.Top, area.Width / 2, area.Height, 4))
-                                        throw new Exception();
-                                }
-                                else
-                                    ShowWindowAsync(h, op == "最小化" ? 6 : op == "最大化" ? 3 : 9);
                             }
+                            else
+                                ShowWindowAsync(h, op == "最小化" ? 6 : op == "最大化" ? 3 : 9);
                         }
-                        catch
+                        catch (Exception ex)
                         {
-                            Say("窗口状态已变或权限不足，请重新选择。");
+                            Say(string.IsNullOrEmpty(ex.Message) ? "窗口状态已变或权限不足，请重新选择。" : ex.Message);
                         }
                     },
                     Mint, Ink));
-        Label(p, "在聊天里可以连续下达多条指令，按 Esc 停止后续步骤。");
+        Label(p, "聊天里支持「打开微信 / 切换到浏览器 / 按下ctrl+c / 输入文字」等连招，按 Esc 随时停止。");
     }
     static void Shell(string path)
     {
@@ -269,6 +317,49 @@ partial class Pet
             int k = Array.IndexOf(settings, n);
             if (k >= 0)
                 return () => Shell(links[k]);
+            if (n.Length > 0 && n.Length <= 40)
+            {
+                var startApp = DesktopApps.MatchStartApp(n, DesktopApps.ListStartMenuApps());
+                if (startApp != null)
+                    return () => DesktopApps.ActivateApp(startApp.Name);
+            }
+        }
+        if (key.StartsWith("切换到") && key.Length > 3)
+        {
+            string target = key.Substring(3).Trim();
+            if (target != "" && DesktopApps.MatchWindow(target, DesktopApps.ListWindows(true, 60)) != null)
+                return () => DesktopApps.ActivateApp(target);
+        }
+        if (key.StartsWith("按下") && key.Length > 2)
+        {
+            string combo = key.Substring(2).Trim();
+            try
+            {
+                foreach (var part in combo.Split('+'))
+                    DesktopInput.ParseVk(part);
+                return () =>
+                {
+                    string act = DesktopSafety.ActOfCombo(combo);
+                    if (act != "" && !Allow("检测到敏感快捷键「" + combo + "」（" +
+                                            DesktopSafety.CategoryTitle(act) + "），确认发送？"))
+                        return;
+                    DesktopInput.Combo(combo);
+                };
+            }
+            catch
+            {
+            }
+        }
+        if (key.StartsWith("输入") && key.Length > 2)
+        {
+            string content = key.Substring(2);
+            return () =>
+            {
+                string danger = DesktopSafety.FindErasingCommand(content);
+                if (danger != "" && !Allow("检测到潜在删除命令「" + danger + "」，确认输入到当前焦点窗口？"))
+                    return;
+                DesktopInput.TypeText(content);
+            };
         }
         if (key.StartsWith("搜索") && key.Length > 2)
             return () => Shell("https://www.bing.com/search?q=" +
@@ -415,47 +506,5 @@ partial class Pet
             Top = origin.Y;
         }
         chasing = false;
-    }
-}
-partial class Pet
-{
-    async void Suggest(TextBox input)
-    {
-        string request = input.Text.Trim();
-        if (request == "" || busy)
-            return;
-        var w = dialog;
-        int token = pageSeq;
-        busy = true;
-        try
-        {
-            input.IsEnabled = false;
-            string prompt = "将用户请求拆成最多8个允许的操作。只返回以中文逗号分隔的操作名称，不要解释，不" +
-                            "支持时仅返回无。可选操作：" + string.Join("、", Commands(false)) +
-                            "。用户请求：" + request;
-            var reply = (await new Brain().Ask(o, prompt)).Trim().TrimEnd('。');
-            if (pageSeq != token || dialog != w)
-                return;
-            var lines = reply.Split(new[] { '，', ',', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-                            .Select(x => x.Trim())
-                            .ToArray();
-            if (lines.Length < 1 || lines.Length > 8 || lines.Any(x => !Commands(false).Contains(x)))
-            {
-                MessageBox.Show(w, "未生成可执行的操作，请检查模型配置或查看可用操作。");
-                return;
-            }
-            w.Close();
-            Plan(string.Join("，", lines));
-        }
-        catch
-        {
-            if (pageSeq == token && dialog == w)
-                MessageBox.Show(w, "无法生成任务，请检查模型配置。");
-        }
-        finally
-        {
-            busy = false;
-            input.IsEnabled = true;
-        }
     }
 }

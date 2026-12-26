@@ -91,6 +91,10 @@ class Test
         }
         var api = new Options { Url = "http://127.0.0.1:18896/v1", Model = "mock", Key = "fake" };
         Check(await new Brain().Ask(api, "hi") == "pong", "AI chat");
+        Check(await new Brain().AskStateless(api, new System.Collections.Generic.List<object> {
+                  new { role = "user", content = "hi" }
+              }) == "pong",
+              "AI stateless agent request");
         Check(Updater.ResolveRepo(new Options()) == "xingtongl5-cyber/mochi-pet",
               "updater default repo binding");
         Check(Updater.NormalizeRepo("demo/mochi") == "demo/mochi" &&
@@ -206,6 +210,115 @@ class Test
             Check(got.Task.IsCompleted && got.Task.Result == "戳了戳你的团子 ✦" && ack.Task.IsCompleted,
                   "ntfy E2EE messaging, remote poke, and delivery receipt");
         }
+
+        // Kalino-ported Windows desktop control engine unit tests
+        Check(DesktopInput.NativeInputSize == (IntPtr.Size == 8 ? 40 : 28),
+              "Win32 SendInput struct ABI size");
+        Check(DesktopInput.ParseVk("ctrl") == 0x11 && DesktopInput.ParseVk("enter") == 0x0D &&
+                  DesktopInput.ParseVk("a") == 0x41 && DesktopInput.ParseVk("f5") == 0x74,
+              "keyboard VK parser");
+        Check(!DesktopAccess.IsSecureDesktop() && !DesktopAccess.IsWindowElevated(IntPtr.Zero),
+              "UAC secure desktop and UIPI elevation probes");
+        int lw, lh;
+        DesktopScreen.LogicalSize(out lw, out lh);
+        Check(DesktopScreen.Scale() >= 1.0 && lw >= 320 && lh >= 240, "DPI logical screen metrics");
+        DesktopScreen.CaptureJpegBase64(640, out lw, out lh); // warm up GDI+ once
+        uint gdiSnapBefore = GuiObjects(0);
+        string snapB64 = "";
+        for (int s = 0; s < 3; s++)
+            snapB64 = DesktopScreen.CaptureJpegBase64(640, out lw, out lh);
+        byte[] snapBytes = Convert.FromBase64String(snapB64);
+        uint gdiSnapAfter = GuiObjects(0);
+        Check(snapBytes.Length > 500 && snapBytes[0] == 0xFF && snapBytes[1] == 0xD8 &&
+                  (int)gdiSnapAfter - (int)gdiSnapBefore <= 2,
+              "cursor-composited JPEG screen snapshot with zero GDI leak (" + gdiSnapBefore + "->" +
+                  gdiSnapAfter + ")");
+
+        var mockApps = new[] {
+            new AppEntry { Name = "Notepad", LaunchTarget = "shell:AppsFolder\\notepad" },
+            new AppEntry { Name = "Google Chrome", LaunchTarget = "shell:AppsFolder\\chrome" },
+            new AppEntry { Name = "WeChat", LaunchTarget = "shell:AppsFolder\\wechat" }
+        };
+        Check(DesktopApps.MatchStartApp("记事本", mockApps).Name == "Notepad" &&
+                  DesktopApps.MatchStartApp("chrome", mockApps).Name == "Google Chrome" &&
+                  DesktopApps.MatchStartApp("微信", mockApps).Name == "WeChat" &&
+                  DesktopApps.MatchStartApp("任意路径.exe", mockApps) == null &&
+                  DesktopApps.MatchStartApp(@"C:\Windows\notepad.exe", mockApps) == null,
+              "Start Menu app matching and raw-path rejection");
+        var realStartApps = DesktopApps.ListStartMenuApps();
+        Check(realStartApps != null && realStartApps.Count > 0,
+              "live shell:AppsFolder enumeration (" + (realStartApps == null ? 0 : realStartApps.Count) + " apps)");
+        var openWins = DesktopApps.ListWindows(true, 40);
+        uint selfPid = (uint)Process.GetCurrentProcess().Id;
+        Check(openWins.All(w => w.Pid != selfPid), "DWM window listing excludes self");
+        var visibleWins = DesktopApps.ListWindows(false, 20);
+        var swUia = Stopwatch.StartNew();
+        var liveControls = visibleWins.Count > 0
+                               ? DesktopControls.SnapshotWindowControls(visibleWins[0].Hwnd, 16, 450)
+                               : new System.Collections.Generic.List<ControlInfo>();
+        swUia.Stop();
+        Check(liveControls != null && swUia.ElapsedMilliseconds < 1200,
+              "bounded off-thread UI Automation probe (" + liveControls.Count + " controls in " +
+                  swUia.ElapsedMilliseconds + "ms)");
+
+        // Kalino safety gate tests: send / delete / pay / false-positives / shell commands / keypad exemption
+        Func<string, string, SafetyVerdict> evalBtn = (lbl, role) =>
+            DesktopSafety.Evaluate(
+                new DesktopStep { Kind = "press", Target = "e1", Label = "点击按钮" },
+                new ControlInfo { Role = role, Label = lbl, X = 10, Y = 10, W = 60, H = 30, Enabled = true },
+                null, false);
+        Check(evalBtn("发送", "push button").Category == "send" &&
+                  evalBtn("Resend", "push button").Category == "send" &&
+                  !evalBtn("Sender Name", "push button").NeedsConfirm &&
+                  evalBtn("Delete", "menu item").Category == "delete" &&
+                  !evalBtn("Eraser tool", "push button").NeedsConfirm &&
+                  !evalBtn("Deleted Items", "push button").NeedsConfirm &&
+                  evalBtn("确认付款", "push button").Category == "pay" &&
+                  evalBtn("Checkout", "push button").Category == "pay" &&
+                  !evalBtn("View payload", "push button").NeedsConfirm,
+              "Kalino 3-tier safety gate word boundaries and false-positive resistance");
+
+        Check(DesktopSafety.ActOfCombo("ctrl+enter") == "send" &&
+                  DesktopSafety.ActOfCombo("shift+delete") == "delete" &&
+                  DesktopSafety.ActOfCombo("ctrl+c") == "",
+              "safety shortcut classification");
+        Check(DesktopSafety.FindErasingCommand("npm run build && rm -rf dist") != "" &&
+                  DesktopSafety.FindErasingCommand("git reset --hard HEAD") != "" &&
+                  DesktopSafety.FindErasingCommand("Remove-Item -Recurse C:\\tmp") != "" &&
+                  DesktopSafety.FindErasingCommand("visit a farm") == "" &&
+                  DesktopSafety.FindErasingCommand("docker run --rm alpine") == "",
+              "dangerous erasing command regex");
+
+        var keypad = new System.Collections.Generic.List<ControlInfo>();
+        for (int d = 0; d <= 9; d++)
+        {
+            int col = d == 0 ? 1 : (d - 1) % 3;
+            int row = d == 0 ? 3 : (d - 1) / 3;
+            keypad.Add(new ControlInfo {
+                Role = "push button", Label = d.ToString(),
+                X = 100 + col * 50, Y = 200 + row * 40, W = 44, H = 34, Enabled = true
+            });
+        }
+        var calcDel = new ControlInfo { Role = "push button", Label = "Delete", X = 250, Y = 200, W = 44, H = 34, Enabled = true };
+        var acctDel = new ControlInfo { Role = "push button", Label = "Delete Account", X = 250, Y = 200, W = 90, H = 34, Enabled = true };
+        var clickDel = new DesktopStep { Kind = "press", Target = "e11", Label = "删除" };
+        Check(!DesktopSafety.Evaluate(clickDel, calcDel, keypad, false).NeedsConfirm &&
+                  DesktopSafety.Evaluate(clickDel, calcDel, null, false).NeedsConfirm &&
+                  DesktopSafety.Evaluate(clickDel, acctDel, keypad, false).NeedsConfirm,
+              "calculator keypad Delete exemption");
+
+        var parsed = DesktopStep.Parse("```json\n{\"kind\":\"seq\",\"label\":\"输入并发送\",\"args\":{\"steps\":[{\"kind\":\"type\",\"args\":{\"text\":\"rm -rf build\"}},{\"kind\":\"keys\",\"args\":{\"combo\":\"ctrl+enter\"}}]}}\n```");
+        var seqVerdict = DesktopSafety.Evaluate(parsed, null, null, true);
+        Check(parsed.SubSteps.Count == 2 && seqVerdict.NeedsConfirm &&
+                  seqVerdict.Reason.Contains("rm -rf build") && seqVerdict.Reason.Contains("ctrl+enter"),
+              "DesktopStep JSON parser and seq batch safety verdict");
+        bool badUrlRejected = false;
+        try { DesktopStep.Parse("{\"kind\":\"open_url\",\"args\":{\"url\":\"file:///C:/Windows/win.ini\"}}"); }
+        catch { badUrlRejected = true; }
+        bool nestedSeqRejected = false;
+        try { DesktopStep.Parse("{\"kind\":\"seq\",\"args\":{\"steps\":[{\"kind\":\"press\",\"target\":\"e1\"}]}}"); }
+        catch { nestedSeqRejected = true; }
+        Check(badUrlRejected && nestedSeqRejected, "DesktopStep schema security validation");
     }
 }
 partial class Pet
@@ -575,6 +688,8 @@ partial class Pet
                 throw new Exception(cmd);
         if (Resolve("打开任意路径.exe") != null)
             throw new Exception();
+        if (Resolve("按下ctrl+c") == null || Resolve("输入hello") == null)
+            throw new Exception("local keyboard/text resolve");
         Test.Step("render light pages");
         Menu();
         Shot("home");
@@ -596,6 +711,10 @@ partial class Pet
         Shot("settings");
         Tools();
         Shot("tools");
+        if (!Controls<Button>(dialog).Any(b => b.Content as string == "AI 执行任务") ||
+            !Controls<Button>(dialog).Any(b => b.Content as string == "探测桌面控件") ||
+            Controls<CheckBox>(dialog).Count() != 2)
+            throw new Exception("Tools AI control panel missing");
         Test.Step("render dark pages");
         o.Theme = 2;
         Menu();

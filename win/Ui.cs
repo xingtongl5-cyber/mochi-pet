@@ -406,6 +406,8 @@ partial class Pet
                         v.LastCheckIn = o.LastCheckIn;
                         v.CharacterId = o.CharacterId;
                         v.Accessory = o.Accessory;
+                        v.ControlVision = o.ControlVision;
+                        v.ControlConfirmEveryStep = o.ControlConfirmEveryStep;
                         v.Save();
                         o = v;
                         SaveLetters();
@@ -593,7 +595,8 @@ partial class Pet
         button.IsDefault = true;
         button.Width = 95;
         var controls =
-            Row(button, Btn("AI 拆解任务", () => Suggest(t), Mint, Ink), Btn("查看指令", Tools, Mint, Ink));
+            Row(button, Btn("AI 控电脑", () => StartDesktopAgent(t.Text), Mint, Ink),
+                Btn("电脑操作", Tools, Mint, Ink));
         p.Children.Add(controls);
         if (o.ReadAloud)
             controls.Children.Add(Btn("停止朗读", StopReading, Apricot, Ink));

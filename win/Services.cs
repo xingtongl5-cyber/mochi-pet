@@ -21,6 +21,7 @@ class Options
     public int Love = 0, Mood = 85, Hunger = 80, Fish = 10;
     public bool Eco = true, AutoScene, SimpleMode, Gravity = true, Patrol = true, LanDiscover = true;
     public bool WindowSnap = true, MusicDance = true, WorkBuddy = true;
+    public bool ControlVision = true, ControlConfirmEveryStep = false;
     public int TalkMinutes = 0, QuietFrom = 23, QuietTo = 7;
     public bool Talk = true;
     public string LanId = global::Room.Token();
@@ -129,6 +130,29 @@ class Brain
                         memory.RemoveRange(0, 2);
                 }
                 return a;
+            }
+        }
+    }
+    public async Task<string> AskStateless(Options o, List<object> msgs)
+    {
+        var json = new JavaScriptSerializer();
+        using (var req = new HttpRequestMessage(HttpMethod.Post, o.Endpoint()))
+        {
+            if (o.Key != "")
+                req.Headers.Authorization =
+                    new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", o.Key);
+            req.Content =
+                new StringContent(json.Serialize(new { model = o.Model, messages = msgs, stream = false }),
+                                  Encoding.UTF8, "application/json");
+            using (var res = await http.Value.SendAsync(req))
+            {
+                if (!res.IsSuccessStatusCode)
+                    throw new InvalidOperationException("接口返回 HTTP " + (int)res.StatusCode);
+                dynamic data = json.DeserializeObject(await res.Content.ReadAsStringAsync());
+                string a = data["choices"][0]["message"]["content"];
+                if (String.IsNullOrWhiteSpace(a))
+                    throw new InvalidOperationException("模型返回空内容");
+                return a.Length > 4000 ? a.Substring(0, 4000) : a;
             }
         }
     }
