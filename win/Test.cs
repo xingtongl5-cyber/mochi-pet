@@ -101,9 +101,14 @@ class Test
         Check(Updater.IsNewer("v9.9.9") && !Updater.IsNewer("v" + Updater.AppVersion) &&
                   !Updater.IsNewer("v0.0.1"),
               "updater semver comparison");
-        var release = await Updater.CheckAsync("demo/mochi", "http://127.0.0.1:18896");
+        var release = await Updater.CheckAsync("demo/mochi", "http://127.0.0.1:18896", "http://127.0.0.1:18896");
         Check(release.HasUpdate && release.Tag == "v9.9.9" && release.AssetName == "Mochi-Windows.zip",
               "updater GitHub release check");
+        var fallbackRelease =
+            await Updater.CheckAsync("demo/mochi-rl", "http://127.0.0.1:18896", "http://127.0.0.1:18896");
+        Check(fallbackRelease.HasUpdate && fallbackRelease.Tag == "v9.9.9" &&
+                  fallbackRelease.AssetUrl.EndsWith("/releases/download/v9.9.9/Mochi-Windows.zip"),
+              "updater rate-limit redirect fallback");
         string fakeDir = Path.Combine(Path.GetTempPath(), "mochi-upd-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(fakeDir);
         try

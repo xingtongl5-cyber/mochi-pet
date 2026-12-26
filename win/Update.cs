@@ -126,51 +126,93 @@ static class Updater
         throw new InvalidOperationException("更新重定向次数过多");
     }
 
-    public static async Task<ReleaseInfo> CheckAsync(string repo, string apiBase = "https://api.github.com")
+    public static async Task<ReleaseInfo> CheckAsync(string repo, string apiBase = "https://api.github.com",
+                                                     string webBase = "https://github.com")
     {
         string norm = NormalizeRepo(repo);
         if (norm == "")
             throw new InvalidOperationException("请先在「偏好设置 → 应用更新」填写 GitHub 仓库（格式：用户名/仓库名）。");
         Uri endpoint = new Uri(apiBase.TrimEnd('/') + "/repos/" + norm + "/releases/latest");
         using (var client = CreateClient())
-        using (var res = await GetSafeAsync(client, endpoint, "application/vnd.github+json"))
         {
-            if (res.StatusCode == HttpStatusCode.NotFound)
-                throw new InvalidOperationException("该仓库尚未发布 GitHub Release，或仓库名不正确。");
-            res.EnsureSuccessStatusCode();
-            string raw = await res.Content.ReadAsStringAsync();
-            var data = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(raw);
-            string tag = data.ContainsKey("tag_name") ? Convert.ToString(data["tag_name"]) : "";
-            string html = data.ContainsKey("html_url") ? Convert.ToString(data["html_url"]) : ReleasesPageUrl(norm);
-            string body = data.ContainsKey("body") && data["body"] != null ? Convert.ToString(data["body"]) : "";
-            string assetUrl = "", assetName = "";
-            long assetSize = 0;
-            if (data.ContainsKey("assets") && data["assets"] is System.Collections.ArrayList)
+            using (var res = await GetSafeAsync(client, endpoint, "application/vnd.github+json"))
             {
-                foreach (Dictionary<string, object> item in (System.Collections.ArrayList)data["assets"])
+                if (res.StatusCode == HttpStatusCode.NotFound)
+                    throw new InvalidOperationException("该仓库尚未发布 GitHub Release，或仓库名不正确。");
+                if (res.StatusCode == HttpStatusCode.Forbidden || (int)res.StatusCode == 429)
+                    return await CheckViaRedirectAsync(client, norm, webBase);
+                res.EnsureSuccessStatusCode();
+                string raw = await res.Content.ReadAsStringAsync();
+                var data = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(raw);
+                string tag = data.ContainsKey("tag_name") ? Convert.ToString(data["tag_name"]) : "";
+                string html =
+                    data.ContainsKey("html_url") ? Convert.ToString(data["html_url"]) : ReleasesPageUrl(norm);
+                string body =
+                    data.ContainsKey("body") && data["body"] != null ? Convert.ToString(data["body"]) : "";
+                string assetUrl = "", assetName = "";
+                long assetSize = 0;
+                if (data.ContainsKey("assets") && data["assets"] is System.Collections.ArrayList)
                 {
-                    string name = item.ContainsKey("name") ? Convert.ToString(item["name"]) : "";
-                    if (name.Equals("Mochi-Windows.zip", StringComparison.OrdinalIgnoreCase) ||
-                        (assetUrl == "" && name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
-                         !name.Contains("Muse")))
+                    foreach (Dictionary<string, object> item in (System.Collections.ArrayList)data["assets"])
                     {
-                        assetName = name;
-                        assetUrl = item.ContainsKey("browser_download_url")
-                                       ? Convert.ToString(item["browser_download_url"])
-                                       : "";
-                        assetSize = item.ContainsKey("size") ? Convert.ToInt64(item["size"]) : 0;
+                        string name = item.ContainsKey("name") ? Convert.ToString(item["name"]) : "";
+                        if (name.Equals("Mochi-Windows.zip", StringComparison.OrdinalIgnoreCase) ||
+                            (assetUrl == "" && name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
+                             !name.Contains("Muse")))
+                        {
+                            assetName = name;
+                            assetUrl = item.ContainsKey("browser_download_url")
+                                           ? Convert.ToString(item["browser_download_url"])
+                                           : "";
+                            assetSize = item.ContainsKey("size") ? Convert.ToInt64(item["size"]) : 0;
+                        }
                     }
                 }
+                var parts = ParseVersion(tag);
+                return new ReleaseInfo {
+                    Tag = tag,
+                    Version = parts[0] + "." + parts[1] + "." + parts[2],
+                    HtmlUrl = html,
+                    Notes = body.Trim(),
+                    AssetUrl = assetUrl,
+                    AssetName = assetName,
+                    AssetSize = assetSize,
+                    HasUpdate = IsNewer(tag)
+                };
             }
+        }
+    }
+
+    static async Task<ReleaseInfo> CheckViaRedirectAsync(HttpClient client, string norm, string webBase)
+    {
+        string baseUrl = webBase.TrimEnd('/');
+        Uri latest = new Uri(baseUrl + "/" + norm + "/releases/latest");
+        if (!IsAllowedUri(latest))
+            throw new InvalidOperationException("不允许的更新地址：" + latest.Host);
+        using (var req = new HttpRequestMessage(HttpMethod.Head, latest))
+        using (var res = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead))
+        {
+            int code = (int)res.StatusCode;
+            if (code < 300 || code >= 400 || res.Headers.Location == null)
+                throw new InvalidOperationException("该仓库尚未发布 GitHub Release，或网络受限。");
+            Uri target = res.Headers.Location.IsAbsoluteUri
+                             ? res.Headers.Location
+                             : new Uri(latest, res.Headers.Location);
+            var m = Regex.Match(target.AbsolutePath, @"/releases/tag/([^/]+)$", RegexOptions.IgnoreCase);
+            if (!m.Success)
+                throw new InvalidOperationException("未检测到已发布的版本号。");
+            string tag = Uri.UnescapeDataString(m.Groups[1].Value);
             var parts = ParseVersion(tag);
+            string assetUrl = baseUrl + "/" + norm + "/releases/download/" + Uri.EscapeDataString(tag) +
+                              "/Mochi-Windows.zip";
             return new ReleaseInfo {
                 Tag = tag,
                 Version = parts[0] + "." + parts[1] + "." + parts[2],
-                HtmlUrl = html,
-                Notes = body.Trim(),
+                HtmlUrl = target.AbsoluteUri,
+                Notes = "发现新版本 " + tag + "（当前网络 API 配额已满，已自动切换直连检测）。",
                 AssetUrl = assetUrl,
-                AssetName = assetName,
-                AssetSize = assetSize,
+                AssetName = "Mochi-Windows.zip",
+                AssetSize = 0,
                 HasUpdate = IsNewer(tag)
             };
         }

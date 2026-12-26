@@ -14,8 +14,20 @@ def mock_release_zip():
  return buf.getvalue()
 RELEASE_ZIP=mock_release_zip()
 class API(BaseHTTPRequestHandler):
+ def do_HEAD(self):
+  if self.path=='/demo/mochi-rl/releases/latest':
+   self.send_response(302)
+   self.send_header('Location','http://127.0.0.1:18896/demo/mochi-rl/releases/tag/v9.9.9')
+   self.end_headers()
+  else:
+   self.send_response(404)
+   self.end_headers()
  def do_GET(self):
-  if self.path=='/repos/demo/mochi/releases/latest':
+  if self.path=='/repos/demo/mochi-rl/releases/latest':
+   self.send_response(403)
+   self.end_headers()
+   self.wfile.write(b'{"message":"API rate limit exceeded"}')
+  elif self.path=='/repos/demo/mochi/releases/latest':
    payload=json.dumps({
     'tag_name':'v9.9.9',
     'html_url':'https://github.com/demo/mochi/releases/tag/v9.9.9',
