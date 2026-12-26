@@ -302,11 +302,11 @@ partial class Pet
         avatar.Margin = new Thickness(0, 0, 10, 0);
         avatar.Width = avatar.Height = 40;
         var profile = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        profile.Children.Add(Txt("团子", 16, Ink, true));
+        profile.Children.Add(Txt(CurrentChar.Name, 16, Ink, true));
         profile.Children.Add(
             Txt((IsVisible ? "陪伴中" : "已隐藏") + "   ·   Lv. " + Bond.Evaluate(o.Love).Level, 11, Soft));
         var brand = Row(avatar, profile);
-        brand.Margin = new Thickness(6, 3, 0, 12);
+        brand.Margin = new Thickness(6, 2, 0, 10);
         brand.MouseLeftButtonDown += (s, e) =>
         {
             if (e.LeftButton == MouseButtonState.Pressed)
@@ -334,31 +334,31 @@ partial class Pet
         {
             b.HorizontalContentAlignment = HorizontalAlignment.Left;
             b.Margin = new Thickness(0);
-            b.Height = 32;
+            b.Height = 29;
             b.Padding = new Thickness(10, 0, 0, 0);
         }
         DockPanel.SetDock(foot, Dock.Bottom);
         side.Children.Add(foot);
         var nav = new StackPanel();
         side.Children.Add(nav);
-        string[] names = { "我的桌宠", "聊天", "好友信箱", "电脑操作", "偏好设置", "陪伴偏好", "快捷任务" };
-        string[] icons = { "\uE80F", "\uE8F2", "\uE715", "\uE7F8", "\uE713", "moon", "\uE823" };
-        Action[] targets = { Menu, Chat, Inbox, Tools, Settings, Companion, Routines };
+        string[] names = { "我的桌宠", "角色库", "聊天", "好友信箱", "电脑操作", "偏好设置", "陪伴偏好", "快捷任务" };
+        string[] icons = { "\uE80F", "spark", "\uE8F2", "\uE715", "\uE7F8", "\uE713", "moon", "\uE823" };
+        Action[] targets = { Menu, CharacterHub, Chat, Inbox, Tools, Settings, Companion, Routines };
         int activeIndex = Array.IndexOf(names, title);
         if (activeIndex < 0)
-            activeIndex = title == "接星星" || title == "动作预览" ? 0 : 2;
+            activeIndex = title == "接星星" || title == "动作预览" ? 0 : 3;
         for (int i = 0; i < names.Length; i++)
         {
-            if (i == 0 || i == 4)
+            if (i == 0 || i == 5)
             {
                 var cap = Txt(i == 0 ? "桌宠" : "设置", 11, Soft, true);
-                cap.Margin = new Thickness(10, i == 0 ? 0 : 16, 0, 5);
+                cap.Margin = new Thickness(10, i == 0 ? 0 : 12, 0, 4);
                 nav.Children.Add(cap);
             }
             bool active = i == activeIndex;
             var item = Btn(names[i], targets[i], active ? "@Tint" : "Transparent",
                            active && !Styles.dark ? Teal : Ink, icons[i]);
-            if (i == 2)
+            if (i == 3)
             {
                 badgeLabel = Txt("", 11, "#FFFFFF", true);
                 badge = Box(badgeLabel, Teal, 9, 2);
@@ -370,7 +370,7 @@ partial class Pet
             }
             item.BorderBrush = Brush("Transparent");
             item.HorizontalContentAlignment = HorizontalAlignment.Left;
-            item.Height = 32;
+            item.Height = 29;
             item.Margin = new Thickness(0, 1, 0, 1);
             item.Padding = new Thickness(10, 0, 0, 0);
             nav.Children.Add(item);

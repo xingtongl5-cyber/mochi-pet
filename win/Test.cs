@@ -32,7 +32,8 @@ class Test
     [STAThread]
     static int Main()
     {
-        Options.file = Path.Combine(Path.GetTempPath(), "mochi-test-" + Guid.NewGuid().ToString("N"));
+        string testRoot = Path.Combine(Path.GetTempPath(), "mochi-test-" + Guid.NewGuid().ToString("N"));
+        Options.file = Path.Combine(testRoot, "settings");
         try
         {
             Step("start network and protocol tests");
@@ -72,10 +73,8 @@ class Test
         {
             try
             {
-                if (File.Exists(Options.file))
-                    File.Delete(Options.file);
-                if (File.Exists(Options.file + ".mail"))
-                    File.Delete(Options.file + ".mail");
+                if (Directory.Exists(testRoot))
+                    Directory.Delete(testRoot, true);
             }
             catch
             {
@@ -355,7 +354,7 @@ partial class Pet
         dialog.UpdateLayout();
         var toggles = Controls<CheckBox>(dialog).ToArray();
         var combos = Controls<ComboBox>(dialog).ToArray();
-        if (toggles.Length != 7 || combos.Length != 3)
+        if (toggles.Length != 10 || combos.Length != 3)
             throw new Exception("Companion controls: " + toggles.Length);
         foreach (var c in toggles)
         {
@@ -415,8 +414,49 @@ partial class Pet
         if (o.Fish != 3)
             throw new Exception("Snack fish deduction");
         o.Fish = beforeFish;
+        // Verify multi-character library, switching, custom create/export/import/delete, window snap, AudioMeter
+        var allChars = Characters.LoadAll();
+        if (allChars.Count < 3 || !allChars.Any(c => c.Id == "yuzu") || !allChars.Any(c => c.Id == "sora"))
+            throw new Exception("Built-in characters missing");
+        ApplyCharacter("yuzu", false);
+        if (CurrentChar.Name != "柚子" || ActiveAccessory != "ribbon" || o.CharacterId != "yuzu")
+            throw new Exception("Character switch failed");
+        CharacterHub();
+        Shot("characters");
+        var custom = Characters.CreateCustom("测试猫", "测试搭子", "你是测试猫", "", "crown");
+        string tmpZip = Path.Combine(Path.GetTempPath(), "mochi-char-export-" + Guid.NewGuid().ToString("N") + ".zip");
+        try
+        {
+            Characters.ExportZip(custom, tmpZip);
+            Characters.DeleteCustom(custom);
+            var reimported = Characters.ImportZip(tmpZip);
+            if (reimported.Name != "测试猫" || reimported.Accessory != "crown")
+                throw new Exception("Character zip roundtrip failed");
+            Characters.DeleteCustom(reimported);
+        }
+        finally
+        {
+            if (File.Exists(tmpZip))
+                File.Delete(tmpZip);
+        }
+        ApplyCharacter("mochi", false);
+        double snapTop;
+        if (!ComputeWindowSnap(new Rect(200, 320, 800, 500), new Rect(0, 0, 1920, 1040), 400, -40, 280, 379,
+                               out snapTop) ||
+            Math.Abs(snapTop - (320 - 379 + 12)) > 0.1)
+            throw new Exception("Window top snap valid case");
+        if (ComputeWindowSnap(new Rect(0, 0, 1920, 1040), new Rect(0, 0, 1920, 1040), 400, 0, 280, 379,
+                              out snapTop))
+            throw new Exception("Window top snap should reject maximized window");
+        using (var meter = new AudioMeter())
+        {
+            float pk = meter.Peak();
+            if (pk < 0f || pk > 2f)
+                throw new Exception("AudioMeter peak out of range: " + pk);
+        }
         Console.WriteLine("PASS scale, themes, model, companion, switch positions, dropdown, LAN expander, " +
-                          "pairing UI, petting zones, bond progression and settings persistence");
+                          "pairing UI, petting zones, bond progression, character hub, window snap, audio meter " +
+                          "and settings persistence");
     }
     void TestEdgeCases()
     {

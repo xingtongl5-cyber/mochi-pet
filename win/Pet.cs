@@ -57,6 +57,7 @@ partial class Pet : Window
             o.Save();
         }
         cat.Eco = o.Eco;
+        cat.Accessory = ActiveAccessory;
         ScheduleTalk();
         try
         {
@@ -154,6 +155,7 @@ partial class Pet : Window
             if (quickHideTimer != null)
                 quickHideTimer.Stop();
             cat.Stop();
+            audioMeter.Dispose();
             StopReading();
             if (dialog != null)
                 dialog.Close();
@@ -219,6 +221,8 @@ partial class Pet : Window
         ticks++;
         CheckTimers();
         UpdateCareStats();
+        StepWindowDock();
+        CheckMusicAndWork();
         MaybeStartPatrol();
         if (ttl > 0 && --ttl == 0)
             Next();
@@ -245,14 +249,11 @@ partial class Pet : Window
         {
             ScheduleTalk();
             cat.Play(1);
-            Say(Pick("伸伸爪子，也活动一下肩膀吧～", "你忙你的，我负责看守鼠标。",
-                     "今天喝水了吗？我去舔一口。", "窗外会不会有小鸟在开会？", "我把烦恼拍进沙发底下啦。",
-                     "月亮邮局来信：今天也要善待自己。", "刚刚收了一封没有署名的晚风。",
-                     "如果今天有点累，我帮你把心事贴上邮票。", "想不想去壁纸里探个险？",
-                     "一只麻雀刚来问路，我给它画了地图。", "有人托我送来一小袋好运，签收一下？",
-                     "我把今天最好看的云夹进信封了。", "尾巴是蓬松的，工作也可以慢慢来。",
-                     "邮差守则第一条：永远留一块小饼干。", "门口有风，我去给信箱系条围巾。",
-                     "我在练习把星星折成小船。"));
+            var lines = CurrentChar.IdleLines;
+            Say(lines != null && lines.Length > 0
+                    ? Pick(lines)
+                    : Pick("伸伸爪子，也活动一下肩膀吧～", "你忙你的，我负责看守鼠标。",
+                           "今天喝水了吗？我去舔一口。", "月亮邮局来信：今天也要善待自己。"));
         }
     }
     static void Ignore(Task t)

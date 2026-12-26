@@ -15,11 +15,12 @@ class Options
     public string Name = "团子", Url = "https://api.openai.com/v1", Model = "gpt-4o-mini", Key = "",
                   Room = "";
     public string Relay = "https://ntfy.sh", Private = "", Contacts = "", UpdateRepo = "";
-    public string Clip = "", Skin = "", LastCheckIn = "";
+    public string Clip = "", Skin = "", LastCheckIn = "", CharacterId = "mochi", Accessory = "";
     public int Size = 100;
     public int Theme = 0;
     public int Love = 0, Mood = 85, Hunger = 80, Fish = 10;
     public bool Eco = true, AutoScene, SimpleMode, Gravity = true, Patrol = true, LanDiscover = true;
+    public bool WindowSnap = true, MusicDance = true, WorkBuddy = true;
     public int TalkMinutes = 0, QuietFrom = 23, QuietTo = 7;
     public bool Talk = true;
     public string LanId = global::Room.Token();
@@ -84,12 +85,14 @@ class Brain
 {
     static readonly Lazy<HttpClient> http = new Lazy<HttpClient>(() => Network.Open(1048576));
     List<object> memory = new List<object>();
-    public async Task<string> Ask(Options o, string q, string jpg = null)
+    public async Task<string> Ask(Options o, string q, string jpg = null, string systemPrompt = null)
     {
         var json = new JavaScriptSerializer();
+        string sys = string.IsNullOrWhiteSpace(systemPrompt)
+                         ? "你是软萌猫咪团子。用用户的语言简短回答，尽量在80字内。你不能执行电脑指令。"
+                         : systemPrompt;
         var msgs = new List<object> {
-            new { role = "system",
-                  content = "你是软萌猫咪团子。用用户的语言简短回答，尽量在80字内。你不能执行电脑指令。" }
+            new { role = "system", content = sys }
         };
         if (jpg == null)
             msgs.AddRange(memory);

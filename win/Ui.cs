@@ -53,17 +53,18 @@ partial class Pet
         star.VerticalAlignment = VerticalAlignment.Top;
         hero.Children.Add(star);
         AddLine(back, hero);
-        var preview = new Cat { LayoutTransform = new ScaleTransform(.78, .78) };
+        var preview = new Cat { LayoutTransform = new ScaleTransform(.78, .78), Accessory = ActiveAccessory };
         preview.Play(1);
         preview.HorizontalAlignment = HorizontalAlignment.Left;
         preview.Margin = new Thickness(24, 0, 0, 0);
         hero.Children.Add(preview);
         var info = Bond.Evaluate(o.Love);
+        var ch = CurrentChar;
         var words = new StackPanel { Margin = new Thickness(184, 0, 16, 0),
                                      VerticalAlignment = VerticalAlignment.Center };
         hero.Children.Add(words);
-        words.Children.Add(Txt("月亮邮局    /    " + info.Title, 11, Soft, true));
-        var name = Txt("团子", 28, Ink, true);
+        words.Children.Add(Txt(ch.Role + "    /    " + info.Title, 11, Soft, true));
+        var name = Txt(ch.Name, 28, Ink, true);
         name.Margin = new Thickness(0, 4, 0, 4);
         words.Children.Add(name);
         words.Children.Add(Txt(Focusing     ? "专注中，我替你守着时间。"
@@ -403,6 +404,8 @@ partial class Pet
                         v.Hunger = o.Hunger;
                         v.Fish = o.Fish;
                         v.LastCheckIn = o.LastCheckIn;
+                        v.CharacterId = o.CharacterId;
+                        v.Accessory = o.Accessory;
                         v.Save();
                         o = v;
                         SaveLetters();
@@ -486,6 +489,10 @@ partial class Pet
                                 }
                                 o.Clip = "";
                                 o.Skin = "";
+                                o.CharacterId = "mochi";
+                                o.Accessory = "none";
+                                activeChar = Characters.Find("mochi");
+                                cat.Accessory = "none";
                                 cat.Play(3);
                                 SaveQuiet();
                                 Settings();
@@ -561,7 +568,7 @@ partial class Pet
             string answer;
             try
             {
-                answer = await current.Ask(o, q);
+                answer = await current.Ask(o, q, null, CurrentChar.SystemPrompt);
             }
             catch
             {

@@ -18,10 +18,25 @@ enum HitZone
 
 partial class Pet
 {
+    [StructLayout(LayoutKind.Sequential)]
+    struct WinRect
+    {
+        public int Left, Top, Right, Bottom;
+    }
     [DllImport("user32.dll")]
     static extern int GetWindowLong(IntPtr hwnd, int index);
     [DllImport("user32.dll")]
     static extern int SetWindowLong(IntPtr hwnd, int index, int style);
+    [DllImport("user32.dll")]
+    static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    static extern bool GetWindowRect(IntPtr hwnd, out WinRect rect);
+    [DllImport("user32.dll")]
+    static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")]
+    static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")]
+    static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
 
     sealed class Particle
     {
@@ -43,7 +58,7 @@ partial class Pet
     DateTime lastWaveAt = DateTime.MinValue;
     DateTime lastRubReward = DateTime.MinValue;
 
-    // Physics / edge hide / autonomous patrol state.
+    // Physics / edge hide / autonomous patrol / window-top sitting / music dance state.
     double fallVy;
     bool falling;
     int sideHidden; // -1 = tucked left, 0 = normal, +1 = tucked right
@@ -52,6 +67,189 @@ partial class Pet
     int nextPatrolTick = 50;
     double patrolTargetX;
     bool patrolling;
+    IntPtr dockedHwnd = IntPtr.Zero;
+    double dockOffsetX;
+    AudioMeter audioMeter = new AudioMeter();
+    int musicStreak;
+    int lastMusicAnimTick = -20;
+    int activeInputStreak;
+    int lastWorkCheerTick = -600;
+
+    public static bool ComputeWindowSnap(Rect winRect, Rect workArea, double petLeft, double petTop,
+                                         double petWidth, double petHeight, out double snapTop)
+    {
+        snapTop = 0;
+        if (winRect.Width < 180 || winRect.Height < 120)
+            return false;
+        // Do not snap onto maximized windows touching the top of the screen.
+        if (winRect.Top < workArea.Top + 60)
+            return false;
+        double petCenterX = petLeft + petWidth * 0.5;
+        if (petCenterX < winRect.Left + 24 || petCenterX > winRect.Right - 24)
+            return false;
+        double petFootY = petTop + petHeight;
+        if (Math.Abs(petFootY - winRect.Top) > 58)
+            return false;
+        snapTop = winRect.Top - petHeight + 12;
+        return snapTop >= workArea.Top - 80;
+    }
+
+    Rect GetDpiRect(IntPtr hwnd)
+    {
+        WinRect raw;
+        if (!GetWindowRect(hwnd, out raw))
+            return Rect.Empty;
+        var source = PresentationSource.FromVisual(this);
+        double sx = source != null && source.CompositionTarget != null
+                        ? source.CompositionTarget.TransformFromDevice.M11
+                        : 1.0;
+        double sy = source != null && source.CompositionTarget != null
+                        ? source.CompositionTarget.TransformFromDevice.M22
+                        : 1.0;
+        return new Rect(raw.Left * sx, raw.Top * sy, Math.Max(0, (raw.Right - raw.Left) * sx),
+                        Math.Max(0, (raw.Bottom - raw.Top) * sy));
+    }
+
+    bool TryDockToForeground()
+    {
+        if (!o.WindowSnap)
+            return false;
+        IntPtr fg = GetForegroundWindow();
+        if (fg == IntPtr.Zero || !IsWindowVisible(fg) || IsIconic(fg))
+            return false;
+        uint pid;
+        GetWindowThreadProcessId(fg, out pid);
+        if (pid == (uint)System.Diagnostics.Process.GetCurrentProcess().Id)
+            return false;
+        var winRect = GetDpiRect(fg);
+        if (winRect.IsEmpty)
+            return false;
+        double snapTop;
+        if (!ComputeWindowSnap(winRect, SystemParameters.WorkArea, Left, Top, Width, Height, out snapTop))
+            return false;
+        dockedHwnd = fg;
+        dockOffsetX = Math.Max(12, Math.Min(winRect.Width - Width - 12, Left - winRect.Left));
+        Left = winRect.Left + dockOffsetX;
+        Top = snapTop;
+        cat.Play(1);
+        SpawnEffect("坐上窗口顶边!", false);
+        Say("找到个好位置，我就坐在这个窗口上面陪你～");
+        return true;
+    }
+
+    void StepWindowDock()
+    {
+        if (dockedHwnd == IntPtr.Zero)
+            return;
+        if (!o.WindowSnap || !IsWindowVisible(dockedHwnd) || IsIconic(dockedHwnd))
+        {
+            dockedHwnd = IntPtr.Zero;
+            StartGravityFall();
+            return;
+        }
+        var winRect = GetDpiRect(dockedHwnd);
+        var area = SystemParameters.WorkArea;
+        if (winRect.IsEmpty || winRect.Top < area.Top + 40)
+        {
+            dockedHwnd = IntPtr.Zero;
+            StartGravityFall();
+            return;
+        }
+        Left = Math.Max(area.Left - 40, Math.Min(area.Right - Width + 40, winRect.Left + dockOffsetX));
+        Top = winRect.Top - Height + 12;
+    }
+
+    void StartGravityFall()
+    {
+        var area = SystemParameters.WorkArea;
+        double floorTop = area.Bottom - Height - 10;
+        if (o.Gravity && Top < floorTop - 20)
+        {
+            falling = true;
+            fallVy = 1.5;
+            cat.Play(2);
+            physicsTimer.Start();
+        }
+    }
+
+    void CheckMusicAndWork()
+    {
+        if (!IsVisible)
+            return;
+        // 1. WASAPI playback peak detector for music rhythm dance (no mic/recording).
+        if (o.MusicDance && !chasing && !falling && !running && !busy && !Quiet && dialog == null)
+        {
+            float peak = audioMeter.Peak();
+            if (peak > 0.06f)
+            {
+                musicStreak++;
+                if (musicStreak >= 2)
+                {
+                    cat.BeatBounce = (ticks % 2 == 0) ? Math.Min(8.0, 2.5 + peak * 9.0) : 0;
+                    cat.InvalidateVisual();
+                    if (ticks - lastMusicAnimTick >= 6)
+                    {
+                        lastMusicAnimTick = ticks;
+                        cat.Play(2);
+                        SpawnMusicNotes();
+                    }
+                }
+            }
+            else
+            {
+                if (cat.BeatBounce > 0)
+                {
+                    cat.BeatBounce = 0;
+                    cat.InvalidateVisual();
+                }
+                musicStreak = 0;
+            }
+        }
+        else if (cat.BeatBounce > 0)
+        {
+            cat.BeatBounce = 0;
+            cat.InvalidateVisual();
+            musicStreak = 0;
+        }
+
+        // 2. Zero-hook work activity rhythm cheer via GetLastInputInfo (never reads any key).
+        if (o.WorkBuddy && !Quiet && !away && dialog == null && ttl == 0)
+        {
+            if (IdleSeconds() <= 4)
+                activeInputStreak++;
+            else
+                activeInputStreak = 0;
+            if (activeInputStreak >= 60 && ticks - lastWorkCheerTick >= 600)
+            {
+                lastWorkCheerTick = ticks;
+                activeInputStreak = 0;
+                cat.Play(1);
+                SpawnEffect("工作加油!", false);
+                Say(Pick("好认真！我就在旁边替你加油～", "手速好快，记得眨眨眼睛放松一下肩颈哦！",
+                         "进展顺利吗？累了就摸摸我的头充充电！"));
+            }
+        }
+    }
+
+    void SpawnMusicNotes()
+    {
+        if (fxLayer == null)
+            return;
+        double cx = Width * 0.5;
+        double baseY = Height - 150 * o.Size / 100.0;
+        for (int i = 0; i < 3; i++)
+        {
+            var note = new TextBlock {
+                Text = i % 2 == 0 ? "\u266A" : "\u266B",
+                FontSize = rnd.Next(13, 18),
+                Foreground = Brush(i % 2 == 0 ? "#007AFF" : "#AF52DE")
+            };
+            AddParticle(note, cx + rnd.Next(-44, 44), baseY + rnd.Next(-14, 14),
+                        (rnd.NextDouble() - 0.5) * 1.2, -1.3 - rnd.NextDouble() * 0.9, 28 + rnd.Next(10));
+        }
+        if (!fxTimer.IsEnabled)
+            fxTimer.Start();
+    }
 
     static HitZone ClassifyHit(Point p, double width, double height)
     {
@@ -119,12 +317,12 @@ partial class Pet
             };
             strip.Children.Add(b);
         };
-        addBtn("摸头", "摸摸团子", () => HandleHit(HitZone.Head));
+        addBtn("摸头", "摸摸头", () => HandleHit(HitZone.Head));
         addBtn("喂食", "喂一条小鱼干", () => Feed());
+        addBtn("角色", "更换人物与头饰", CharacterHub);
         addBtn("聊天", "打开 AI 聊天", Chat);
         addBtn("好友", "好友信箱与邀请码", Inbox);
         addBtn("穿透", "切换鼠标穿透（托盘可恢复）", ToggleClickThrough);
-        addBtn("小屋", "打开团子小屋", Menu);
 
         var bar = new Border {
             Child = strip,
@@ -249,7 +447,9 @@ partial class Pet
         case HitZone.Head:
             cat.Play(1);
             ApplyInteraction(1, 2, 0, rnd.Next(3) == 0 ? 1 : 0, "摸摸头 +1 亲密", true);
-            Say(Pick("呼噜呼噜……", "今天也摸到好运啦！", "再挠挠耳朵嘛～", "被摸头就元气满满！"));
+            Say(CurrentChar.PetLines != null && CurrentChar.PetLines.Length > 0
+                    ? Pick(CurrentChar.PetLines)
+                    : Pick("呼噜呼噜……", "今天也摸到好运啦！", "再挠挠耳朵嘛～", "被摸头就元气满满！"));
             break;
         case HitZone.Cheek:
             cat.Play(2);
@@ -291,6 +491,7 @@ partial class Pet
             return;
         }
         patrolling = false;
+        dockedHwnd = IntPtr.Zero;
         var area = SystemParameters.WorkArea;
         if (Left <= area.Left - 30)
         {
@@ -310,14 +511,9 @@ partial class Pet
         }
         sideHidden = 0;
         peeking = false;
-        double floorTop = area.Bottom - Height - 10;
-        if (o.Gravity && Top < floorTop - 36)
-        {
-            falling = true;
-            fallVy = 1.5;
-            cat.Play(2);
-            physicsTimer.Start();
-        }
+        if (TryDockToForeground())
+            return;
+        StartGravityFall();
     }
 
     void StepPhysics()
@@ -369,7 +565,8 @@ partial class Pet
     void MaybeStartPatrol()
     {
         if (!o.Patrol || o.Eco || away || Quiet || busy || running || chasing || falling || patrolling ||
-            sideHidden != 0 || dialog != null || !IsVisible || ticks < nextPatrolTick)
+            sideHidden != 0 || dockedHwnd != IntPtr.Zero || dialog != null || !IsVisible ||
+            ticks < nextPatrolTick)
             return;
         nextPatrolTick = ticks + rnd.Next(55, 110);
         var area = SystemParameters.WorkArea;

@@ -173,6 +173,9 @@ partial class Pet
         var simple = Toggle(null, "纯陪伴模式（关闭心情与饱腹衰减）", o.SimpleMode);
         var gravity = Toggle(null, "拖到高处松手后轻柔落回任务栏", o.Gravity);
         var patrol = Toggle(null, "空闲时偶尔在任务栏左右散步", o.Patrol);
+        var winSnap = Toggle(null, "拖到其他窗口标题栏上方时自动坐上去", o.WindowSnap);
+        var music = Toggle(null, "检测到系统播放音乐时跟着节奏律动跳舞", o.MusicDance);
+        var workBuddy = Toggle(null, "持续活跃输入时偶尔弹出暖心打气（不读取按键）", o.WorkBuddy);
         var sceneControl = Row(auto);
         Setting(more, "感知壁纸变化", "仅在本机分析色调，不上传图片", sceneControl);
         Setting(more, "朗读 AI 回复", "使用系统中文语音", speech);
@@ -180,6 +183,9 @@ partial class Pet
         Setting(more, "纯陪伴模式", "关闭心情与饱腹衰减，无打卡负担", simple);
         Setting(more, "重力回落", "拖高松手后自动落回任务栏", gravity);
         Setting(more, "自主散步", "非节能空闲时沿任务栏走动", patrol);
+        Setting(more, "吸附窗口顶边", "拖到浏览器或应用顶边可稳稳坐上去", winSnap);
+        Setting(more, "听歌自动律动", "仅读取系统播放电平，不录音", music);
+        Setting(more, "工作陪伴打气", "仅检测活跃节奏，不监听按键内容", workBuddy);
         var save = Btn("保存偏好", () =>
                                    {
                                        o.Talk = talk.IsChecked == true;
@@ -196,6 +202,11 @@ partial class Pet
                                        o.Patrol = patrol.IsChecked == true;
                                        if (!o.Patrol)
                                            StopPatrol();
+                                       o.WindowSnap = winSnap.IsChecked == true;
+                                       if (!o.WindowSnap)
+                                           dockedHwnd = IntPtr.Zero;
+                                       o.MusicDance = music.IsChecked == true;
+                                       o.WorkBuddy = workBuddy.IsChecked == true;
                                        o.AutoScene = auto.IsChecked == true;
                                        if (!o.AutoScene)
                                        {

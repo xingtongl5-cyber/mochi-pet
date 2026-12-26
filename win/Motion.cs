@@ -13,6 +13,8 @@ partial class Cat
     int pose;
     public int Hold;
     public bool Eco;
+    public string Accessory = "none";
+    public double BeatBounce;
     long until, start;
     int previous;
     long transition = -1000;
@@ -124,20 +126,76 @@ partial class Cat
         if (Painted != null)
             Painted(now);
         double t = now * .001, age = (now - start) * .001;
-        if (DrawClip(d, now - start))
-            return;
-        if (pose == 9)
-            pose = Hold = 0;
-        if (sheet != null)
+        bool bounced = BeatBounce > 0.1;
+        if (bounced)
+            d.PushTransform(new TranslateTransform(0, -BeatBounce));
+        try
         {
-            d.DrawImage(Slice(rows[pose], now - start), new Rect(13, 10, 154, 166));
-            return;
+            if (DrawClip(d, now - start))
+            {
+                DrawAccessory(d, t);
+                return;
+            }
+            if (pose == 9)
+                pose = Hold = 0;
+            if (sheet != null)
+            {
+                d.DrawImage(Slice(rows[pose], now - start), new Rect(13, 10, 154, 166));
+                DrawAccessory(d, t);
+                return;
+            }
+            // Cut at the top of a short anticipation hop. Two faces must never be visible together.
+            double progress = Math.Min(1, (now - transition) / 240.0);
+            double hop = progress * (1 - progress) * 4;
+            d.PushTransform(new TranslateTransform(0, -hop * 7));
+            Draw(d, progress < .42 ? previous : pose, t, age);
+            d.Pop();
+            DrawAccessory(d, t);
         }
-        // Cut at the top of a short anticipation hop. Two faces must never be visible together.
-        double progress = Math.Min(1, (now - transition) / 240.0);
-        double hop = progress * (1 - progress) * 4;
-        d.PushTransform(new TranslateTransform(0, -hop * 7));
-        Draw(d, progress < .42 ? previous : pose, t, age);
+        finally
+        {
+            if (bounced)
+                d.Pop();
+        }
+    }
+    static readonly Geometry starPin = Shape("M116,22 L119,29 L127,30 L121,35 L123,43 L116,39 L109,43 L111,35 L105,30 L113,29 Z");
+    static readonly Geometry heartPin = Shape("M116,38 C108,32 104,26 108,22 C111,19 115,21 116,24 C117,21 121,19 124,22 C128,26 124,32 116,38 Z");
+    static readonly Geometry crownPin = Shape("M76,28 L79,16 L86,23 L91,13 L96,23 L103,16 L106,28 Z");
+    static readonly Geometry bowLeft = Shape("M113,29 L102,22 L101,35 Z");
+    static readonly Geometry bowRight = Shape("M117,29 L128,22 L129,35 Z");
+    static readonly Pen accStroke = CreateAccPen();
+    static Pen CreateAccPen()
+    {
+        var p = new Pen(new SolidColorBrush(Color.FromArgb(190, 90, 52, 28)), 1.3) {
+            LineJoin = PenLineJoin.Round
+        };
+        p.Freeze();
+        return p;
+    }
+    void DrawAccessory(DrawingContext d, double t)
+    {
+        if (string.IsNullOrEmpty(Accessory) || Accessory == "none")
+            return;
+        double bob = Math.Sin(t * 2.6) * 1.4;
+        d.PushTransform(new TranslateTransform(0, bob));
+        switch (Accessory)
+        {
+        case "star":
+            d.DrawGeometry(Brushes.Gold, accStroke, starPin);
+            break;
+        case "heart":
+            d.DrawGeometry(Brushes.HotPink, accStroke, heartPin);
+            break;
+        case "crown":
+            d.DrawGeometry(Brushes.Gold, accStroke, crownPin);
+            d.DrawEllipse(Brushes.Crimson, null, new Point(91, 23), 2.2, 2.2);
+            break;
+        case "ribbon":
+            d.DrawGeometry(Brushes.Coral, accStroke, bowLeft);
+            d.DrawGeometry(Brushes.Coral, accStroke, bowRight);
+            d.DrawEllipse(Brushes.Gold, accStroke, new Point(115, 29), 3.4, 3.4);
+            break;
+        }
         d.Pop();
     }
 }
