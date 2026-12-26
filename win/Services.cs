@@ -14,12 +14,12 @@ class Options
 {
     public string Name = "团子", Url = "https://api.openai.com/v1", Model = "gpt-4o-mini", Key = "",
                   Room = "";
-    public string Relay = "", Private = "", Contacts = "", UpdateRepo = "";
-    public string Clip = "", Skin = "";
+    public string Relay = "https://ntfy.sh", Private = "", Contacts = "", UpdateRepo = "";
+    public string Clip = "", Skin = "", LastCheckIn = "";
     public int Size = 100;
     public int Theme = 0;
-    public int Love = 0;
-    public bool Eco = true, AutoScene;
+    public int Love = 0, Mood = 85, Hunger = 80, Fish = 10;
+    public bool Eco = true, AutoScene, SimpleMode, Gravity = true, Patrol = true, LanDiscover = true;
     public int TalkMinutes = 0, QuietFrom = 23, QuietTo = 7;
     public bool Talk = true;
     public string LanId = global::Room.Token();

@@ -368,13 +368,9 @@ partial class Pet
     int fish;
     void Feed()
     {
-        o.Love++;
-        SaveQuiet();
-        fish++;
-        cat.Play(7);
-        Say(fish % 3 == 0 ? "吃饱啦！奖励你一段猫猫舞～" : "咔嚓！今天的小鱼 +1  ·  " + fish);
-        if (fish % 3 == 0)
-            LaterDance();
+        FeedSnack("小鱼干", 0, 18, 8, 2,
+                  (fish + 1) % 3 == 0 ? "吃饱啦！奖励你一段猫猫舞～" : "咔嚓！今天的小鱼 +1  ·  " + (fish + 1),
+                  7);
     }
     async void LaterDance()
     {

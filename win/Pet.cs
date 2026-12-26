@@ -94,6 +94,7 @@ partial class Pet : Window
                             Visibility = Visibility.Hidden };
         g.Children.Add(card);
         g.Children.Add(cat);
+        InitInteractionLayers(g);
         ScalePet();
         card.MouseLeftButtonDown += (s, e) =>
         {
@@ -109,16 +110,20 @@ partial class Pet : Window
                 return;
             }
             chasing = false;
+            falling = false;
+            StopPatrol();
+            quickBar.Visibility = Visibility.Collapsed;
+            var clickPos = e.GetPosition(cat);
             var x = Left;
             var y = Top;
-            DragMove();
-            if (Math.Abs(x - Left) + Math.Abs(y - Top) < 4)
+            try
             {
-                o.Love++;
-                SaveQuiet();
-                cat.Play(1);
-                Say(Pick("呼噜呼噜……", "今天也摸到好运啦！", "再挠挠耳朵嘛～", "喵？我在听。"));
+                DragMove();
             }
+            catch
+            {
+            }
+            OnPetDragFinished(x, y, clickPos);
         };
         cat.MouseRightButtonUp += (s, e) => Menu();
         tray = new Forms.NotifyIcon { Icon = System.Drawing.SystemIcons.Information,
@@ -130,14 +135,24 @@ partial class Pet : Window
                                                  Menu();
                                              else
                                              {
-                                                 Left = area.Right - Width;
-                                                 Top = area.Bottom - Height;
+                                                 if (clickThrough)
+                                                     SetClickThrough(false);
+                                                 sideHidden = 0;
+                                                 peeking = false;
+                                                 Left = area.Right - Width - 22;
+                                                 Top = area.Bottom - Height - 10;
                                                  Show();
                                              }
                                          }));
         Closed += (s, e) =>
         {
             clock.Stop();
+            if (fxTimer != null)
+                fxTimer.Stop();
+            if (physicsTimer != null)
+                physicsTimer.Stop();
+            if (quickHideTimer != null)
+                quickHideTimer.Stop();
             cat.Stop();
             StopReading();
             if (dialog != null)
@@ -152,8 +167,11 @@ partial class Pet : Window
         Loaded += (s, e) =>
         {
             cat.Play(1);
+            bool checkedIn = TryDailyCheckIn();
             if (o.Talk && !Quiet)
-                Say(o.Love == 0 ? "我是团子！双击聊天，右键回小屋。" : Greeting(DateTime.Now.Hour));
+                Say(o.Love <= 3 ? "我是团子！摸摸我的头、双击聊天，右键回小屋。"
+                    : checkedIn ? Greeting(DateTime.Now.Hour) + " 今日签到小鱼干 +5！"
+                                : Greeting(DateTime.Now.Hour));
             LoadLetters();
             UpdateBadge();
             Connect();
@@ -200,6 +218,8 @@ partial class Pet : Window
     {
         ticks++;
         CheckTimers();
+        UpdateCareStats();
+        MaybeStartPatrol();
         if (ttl > 0 && --ttl == 0)
             Next();
         if (ticks % 10 == 0 && room != null)
@@ -250,11 +270,15 @@ partial class Pet : Window
         friends.Receipt = Delivered;
         foreach (var n in friends.channels.Keys)
             Ignore(friends.Watch(n, Incoming, text => Say(text)));
-        if (o.Room == "")
+        string lanRoom = !string.IsNullOrWhiteSpace(o.Room)
+                             ? o.Room
+                             : (o.LanDiscover ? "mochi-lan-nearby-default-v1" : "");
+        if (lanRoom == "")
             return;
         try
         {
-            room = new Room(o);
+            var lanOpts = new Options { Name = o.Name, LanId = o.LanId, Room = lanRoom };
+            room = new Room(lanOpts);
             room.Received = p =>
             {
                 bool added = !peers.ContainsKey(p.id);

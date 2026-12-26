@@ -304,7 +304,7 @@ partial class Pet
         var profile = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         profile.Children.Add(Txt("团子", 16, Ink, true));
         profile.Children.Add(
-            Txt((IsVisible ? "陪伴中" : "已隐藏") + "   ·   Lv. " + (1 + o.Love / 10), 11, Soft));
+            Txt((IsVisible ? "陪伴中" : "已隐藏") + "   ·   Lv. " + Bond.Evaluate(o.Love).Level, 11, Soft));
         var brand = Row(avatar, profile);
         brand.Margin = new Thickness(6, 3, 0, 12);
         brand.MouseLeftButtonDown += (s, e) =>

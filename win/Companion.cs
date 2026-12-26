@@ -166,14 +166,20 @@ partial class Pet
         var to = hour(o.QuietTo);
         var row = Row(from, Txt("   到   ", 12, Soft), to);
         Setting(attention, "安静时段", "起止时间相同即关闭", row);
-        var more = Group(p, "感知与性能");
+        var more = Group(p, "感知、物理与性能");
         var auto = Toggle(null, "壁纸变化时在本机分析色调，不上传图片", o.AutoScene);
         var speech = Toggle(null, "用系统中文语音朗读 AI 回复", o.ReadAloud);
         var eco = Toggle(null, "节能待机，互动时恢复正常帧率", o.Eco);
+        var simple = Toggle(null, "纯陪伴模式（关闭心情与饱腹衰减）", o.SimpleMode);
+        var gravity = Toggle(null, "拖到高处松手后轻柔落回任务栏", o.Gravity);
+        var patrol = Toggle(null, "空闲时偶尔在任务栏左右散步", o.Patrol);
         var sceneControl = Row(auto);
         Setting(more, "感知壁纸变化", "仅在本机分析色调，不上传图片", sceneControl);
         Setting(more, "朗读 AI 回复", "使用系统中文语音", speech);
         Setting(more, "节能待机", "互动时恢复正常帧率", eco);
+        Setting(more, "纯陪伴模式", "关闭心情与饱腹衰减，无打卡负担", simple);
+        Setting(more, "重力回落", "拖高松手后自动落回任务栏", gravity);
+        Setting(more, "自主散步", "非节能空闲时沿任务栏走动", patrol);
         var save = Btn("保存偏好", () =>
                                    {
                                        o.Talk = talk.IsChecked == true;
@@ -185,6 +191,11 @@ partial class Pet
                                            StopReading();
                                        o.Eco = eco.IsChecked == true;
                                        cat.Eco = o.Eco;
+                                       o.SimpleMode = simple.IsChecked == true;
+                                       o.Gravity = gravity.IsChecked == true;
+                                       o.Patrol = patrol.IsChecked == true;
+                                       if (!o.Patrol)
+                                           StopPatrol();
                                        o.AutoScene = auto.IsChecked == true;
                                        if (!o.AutoScene)
                                        {

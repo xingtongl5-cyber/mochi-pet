@@ -58,33 +58,35 @@ partial class Pet
         preview.HorizontalAlignment = HorizontalAlignment.Left;
         preview.Margin = new Thickness(24, 0, 0, 0);
         hero.Children.Add(preview);
+        var info = Bond.Evaluate(o.Love);
         var words = new StackPanel { Margin = new Thickness(184, 0, 16, 0),
                                      VerticalAlignment = VerticalAlignment.Center };
         hero.Children.Add(words);
-        words.Children.Add(Txt("月亮邮局    /    见习邮差", 11, Soft, true));
+        words.Children.Add(Txt("月亮邮局    /    " + info.Title, 11, Soft, true));
         var name = Txt("团子", 28, Ink, true);
         name.Margin = new Thickness(0, 4, 0, 4);
         words.Children.Add(name);
         words.Children.Add(Txt(Focusing     ? "专注中，我替你守着时间。"
                                : Unread > 0 ? "有 " + Unread + " 封来信等你拆开。"
-                               : fish > 0   ? "鲷鱼烧里装满了今天的好运。"
-                                            : "今天也有一封信，想交给你。",
+                               : o.SimpleMode ? "小鱼干 " + o.Fish + " 条  ·  " + Bond.MoodText(o)
+                                              : "心情 " + o.Mood + "  ·  饱腹 " + o.Hunger + "  ·  小鱼干 " + o.Fish,
                                13, Soft));
-        var love = Txt("亲密度  " + o.Love + "     ·     Lv. " + (1 + o.Love / 10), 12, Ink, true);
-        love.Margin = new Thickness(0, 13, 0, 6);
+        var love = Txt("亲密度  " + o.Love + "     ·     Lv. " + info.Level + "   (" + info.Current + "/" +
+                       info.Need + ")", 12, Ink, true);
+        love.Margin = new Thickness(0, 11, 0, 6);
         words.Children.Add(love);
         var bar = Box(null, "@Rail", 4);
         bar.Height = 4;
         bar.Width = 202;
         bar.HorizontalAlignment = HorizontalAlignment.Left;
         var fill = Box(null, Teal, 4);
-        fill.Width = 10 + 19 * (o.Love % 10);
+        fill.Width = Math.Max(10, Math.Min(202, 202.0 * info.Current / info.Need));
         fill.HorizontalAlignment = HorizontalAlignment.Left;
         bar.Child = fill;
         words.Children.Add(bar);
         var tiles = new UniformGrid { Columns = 4, Margin = new Thickness(0, 0, 0, 0) };
-        string[] labels = { "喂小鱼", "追鼠标", "看壁纸", "打个盹" };
-        Action[] actions = { Feed, Chase, () => Wallpaper(false),
+        string[] labels = { "摸摸头", "喂小鱼", "追鼠标", "打个盹" };
+        Action[] actions = { () => HandleHit(HitZone.Head), Feed, Chase,
                              () =>
                              {
                                  cat.Play(5);
@@ -104,7 +106,7 @@ partial class Pet
             b.Margin = new Thickness(0);
             b.Height = 46;
             var tile = new StackPanel { Orientation = Orientation.Horizontal };
-            var glyph = new[] { "fish", "cursor", "\uE91B", "moon" }[i];
+            var glyph = new[] { "spark", "fish", "cursor", "moon" }[i];
             tile.Children.Add(LineIcon(glyph, Ink));
             var label = Txt(labels[i], 13, Ink);
             tile.Children.Add(label);
@@ -112,6 +114,30 @@ partial class Pet
             tiles.Children.Add(b);
         }
         AddLine(back, tiles);
+        var snacks = new UniformGrid { Columns = 3, Margin = new Thickness(8, 4, 0, 4) };
+        snacks.Children.Add(Btn("鲷鱼烧 · 1鱼",
+                                () =>
+                                {
+                                    dialog.Close();
+                                    FeedSnack("鲷鱼烧", 1, 22, 10, 3, "热乎乎的红豆鲷鱼烧！超满足！", 7);
+                                },
+                                Mint, Ink));
+        snacks.Children.Add(Btn("热牛奶 · 2鱼",
+                                () =>
+                                {
+                                    dialog.Close();
+                                    FeedSnack("热牛奶", 2, 14, 18, 4, "咕嘟咕嘟喝完热牛奶，嘴角沾上白胡子啦～", 7);
+                                },
+                                Mint, Ink));
+        snacks.Children.Add(Btn("猫薄荷 · 3鱼",
+                                () =>
+                                {
+                                    dialog.Close();
+                                    FeedSnack("猫薄荷", 3, 8, 28, 6, "哇啊——开心到原地转圈圈！", 2);
+                                },
+                                Apricot, Ink));
+        var pantry = Group(p, "小卖部 · 持有 " + o.Fish + " 条小鱼干");
+        AddLine(pantry, snacks);
         var controls = new UniformGrid { Columns = Cat.ClipCount > 0 ? 3 : 2 };
         controls.Children.Add(Btn("聊一聊", Chat, Teal, "#FFFFFF", "\uE8F2"));
         controls.Children.Add(Btn("AI 看壁纸",
@@ -177,6 +203,7 @@ partial class Pet
     {
         cat.LayoutTransform = new ScaleTransform(o.Size / 100.0, o.Size / 100.0);
         card.Margin = new Thickness(0, 0, 0, 176 * o.Size / 100.0 + 5);
+        UpdateQuickBarMargin();
     }
     void SaveQuiet()
     {
@@ -222,9 +249,12 @@ partial class Pet
                            },
                            Apricot, Ink);
             var access = Group(p, "跨网通信");
+            Setting(access, "一键短口令互加", "免服务器，发 8 位邀请码给好友即可自动配对",
+                    Row(Btn("邀请好友", InviteFriend, Teal, "#FFFFFF"),
+                        Btn("输入邀请码", JoinFriend, Mint, Ink)));
             var top = Row(copy, Btn("返回信箱", Inbox, Mint, Ink));
-            Setting(access, "我的好友码", "仅与信任的人交换", top);
-            var relay = InputRow(access, "中继地址", "双方填写相同的 HTTPS 地址", o.Relay);
+            Setting(access, "我的好友码（手动模式）", "需要手动交换公钥时使用", top);
+            var relay = InputRow(access, "中继地址", "默认 https://ntfy.sh 免服务器中继", o.Relay);
             var pair = Group(p, "联系人");
             var note = InputRow(pair, "好友备注", null, "", 18);
             var codeIn = InputRow(pair, "对方好友码", null, "", 256);
@@ -281,8 +311,10 @@ partial class Pet
             draw();
             var lan = new StackPanel();
             var network = Group(lan, "");
+            var lanOn = Toggle(null, "自动发现同一局域网下的在线团子", o.LanDiscover);
+            Setting(network, "免配置局域网发现", "打开信箱即可看到附近在线桌宠", lanOn);
             var name = InputRow(network, "局域网昵称", null, o.Name, 16);
-            var roomCode = InputRow(network, "房间码", "留空关闭局域网发现", o.Room, 64);
+            var roomCode = InputRow(network, "私密房间码", "留空使用默认局域网频道", o.Room, 64);
             Setting(network, "同网设备使用相同房间码", null,
                     Btn("生成随机房间码", () => roomCode.Text = Room.Token(), Mint, Ink));
             var lanDetails = new Expander { Header = "局域网发现与房间码", Content = lan,
@@ -301,6 +333,7 @@ partial class Pet
                     saved.Add(alias + " " + peer);
                 }
                 v.KeepMail = keep.IsChecked == true;
+                v.LanDiscover = lanOn.IsChecked == true;
                 v.Name = name.Text.Trim();
                 v.Room = roomCode.Text.Trim();
                 v.Contacts = string.Join("\n", saved);
@@ -344,7 +377,7 @@ partial class Pet
                         if (v.Name == "" || v.Model == "" || v.Room != "" && v.Room.Length < 16)
                             throw new Exception("请填写昵称和模型，房间码至少16位");
                         if (v.Contacts != "" && v.Relay == "")
-                            throw new Exception("请填写好友中继地址");
+                            v.Relay = Friends.DefaultRelay;
                         var endpoint = v.Endpoint();
                         if (v.Key != "" && v.Key == o.Key && endpoint.Authority != o.Endpoint().Authority &&
                             MessageBox.Show(dialog, "继续将原 API Key 用于 " + endpoint.Authority + "？",
@@ -366,6 +399,10 @@ partial class Pet
                         }
                         v.Alarms = o.Alarms;
                         v.Love = o.Love;
+                        v.Mood = o.Mood;
+                        v.Hunger = o.Hunger;
+                        v.Fish = o.Fish;
+                        v.LastCheckIn = o.LastCheckIn;
                         v.Save();
                         o = v;
                         SaveLetters();
@@ -637,9 +674,8 @@ partial class Pet
             if (round == 10)
             {
                 timer.Stop();
-                o.Love += score;
-                SaveQuiet();
-                status.Text = "接住了 " + score + " 颗星星！亲密度 +" + score;
+                ApplyInteraction(score, score * 2, 0, score, "接星星 +" + score + " 亲密/鱼", true);
+                status.Text = "接住了 " + score + " 颗星星！亲密度与小鱼干 +" + score;
                 cat.Play(2);
             }
         };

@@ -170,6 +170,43 @@ class Test
             await Task.WhenAny(result.Task, Task.Delay(3000));
             Check(result.Task.IsCompleted && result.Task.Result == "lan", "multicast");
         }
+        // Zero-server ntfy transport + 1-click 8-char invite code pairing
+        string invite = Pairing.GenerateCode();
+        Check(Pairing.NormalizeCode(invite).Length == 8 && Pairing.NormalizeCode("invalid") == "",
+              "invite code generation and normalization");
+        var pa = new Options { Name = "小团", Relay = "http://127.0.0.1:18896/ntfy", Private = Friends.Create() };
+        var pb = new Options { Name = "小满", Relay = "http://127.0.0.1:18896/ntfy", Private = Friends.Create() };
+        using (var cts = new CancellationTokenSource(6000))
+        {
+            var hostTask = Pairing.HostAsync(pa, invite, cts.Token);
+            await Task.Delay(250);
+            var joinTask = Pairing.JoinAsync(pb, invite, cts.Token);
+            var resA = await hostTask;
+            var resB = await joinTask;
+            Check(resA.Alias == "小满" && resA.PublicKey == Friends.Code(pb) &&
+                      resB.Alias == "小团" && resB.PublicKey == Friends.Code(pa),
+                  "1-click invite pairing key exchange");
+            pa.Contacts = resA.Alias + " " + resA.PublicKey;
+            pb.Contacts = resB.Alias + " " + resB.PublicKey;
+        }
+        using (var nx = new Friends(pa)) using (var ny = new Friends(pb))
+        {
+            var got = new TaskCompletionSource<string>();
+            var ack = new TaskCompletionSource<bool>();
+            nx.Receipt = (id, seq) =>
+            {
+                if (seq == "ntfy-seq")
+                    ack.TrySetResult(true);
+            };
+            var watchY = ny.Watch("好友 · 小团", (k, n, m, seq) => got.TrySetResult(m), Console.WriteLine);
+            var watchX = nx.Watch("好友 · 小满", (k, n, m, seq) => {}, Console.WriteLine);
+            await Task.Delay(250);
+            await nx.Send("好友 · 小满", "戳了戳你的团子 ✦", "ntfy-seq");
+            await Task.WhenAny(got.Task, Task.Delay(4000));
+            await Task.WhenAny(ack.Task, Task.Delay(4000));
+            Check(got.Task.IsCompleted && got.Task.Result == "戳了戳你的团子 ✦" && ack.Task.IsCompleted,
+                  "ntfy E2EE messaging, remote poke, and delivery receipt");
+        }
     }
 }
 partial class Pet
@@ -318,8 +355,8 @@ partial class Pet
         dialog.UpdateLayout();
         var toggles = Controls<CheckBox>(dialog).ToArray();
         var combos = Controls<ComboBox>(dialog).ToArray();
-        if (toggles.Length != 4 || combos.Length != 3)
-            throw new Exception("Companion controls");
+        if (toggles.Length != 7 || combos.Length != 3)
+            throw new Exception("Companion controls: " + toggles.Length);
         foreach (var c in toggles)
         {
             var dot = (FrameworkElement)c.Template.FindName("dot", c);
@@ -354,8 +391,32 @@ partial class Pet
         ClickControl("生成随机房间码");
         if (!Controls<TextBox>(dialog).Any(t => t.Text.Length >= 16))
             throw new Exception("Room generator");
-        Console.WriteLine("PASS scale, themes, model, companion, switch positions, dropdown, LAN expander " +
-                          "and settings persistence");
+        InviteFriend();
+        dialog.UpdateLayout();
+        JoinFriend();
+        dialog.UpdateLayout();
+        // Verify VPet-style hit zones, continuous petting strokes, and Bond progression
+        if (ClassifyHit(new Point(90, 30), 180, 176) != HitZone.Head ||
+            ClassifyHit(new Point(90, 80), 180, 176) != HitZone.Cheek ||
+            ClassifyHit(new Point(20, 130), 180, 176) != HitZone.Tail ||
+            ClassifyHit(new Point(90, 130), 180, 176) != HitZone.Body)
+            throw new Exception("Hit zones");
+        bool rubbed = false;
+        for (int k = 0; k < 6; k++)
+            rubbed |= DetectPettingWave(new Point(k % 2 == 0 ? 40 : 140, 36), 180, 176);
+        if (!rubbed)
+            throw new Exception("Petting wave detection");
+        var bLvl = Bond.Evaluate(120);
+        if (bLvl.Level < 6 || bLvl.Title != "云朵送信官")
+            throw new Exception("Bond level progression");
+        int beforeFish = o.Fish;
+        o.Fish = 5;
+        FeedSnack("热牛奶", 2, 14, 18, 4, "测试零食", 7);
+        if (o.Fish != 3)
+            throw new Exception("Snack fish deduction");
+        o.Fish = beforeFish;
+        Console.WriteLine("PASS scale, themes, model, companion, switch positions, dropdown, LAN expander, " +
+                          "pairing UI, petting zones, bond progression and settings persistence");
     }
     void TestEdgeCases()
     {
