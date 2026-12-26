@@ -95,6 +95,21 @@ class Test
                   new { role = "user", content = "hi" }
               }) == "pong",
               "AI stateless agent request");
+        var fetchedModels = await ModelCatalog.FetchRemoteModelsAsync(api.Url, api.Key);
+        Check(fetchedModels.Count == 3 && fetchedModels.Contains("deepseek-chat") &&
+                  ModelCatalog.DetectPresetIndex("https://api.deepseek.com/v1") == 1 &&
+                  ModelCatalog.DetectPresetIndex("http://127.0.0.1:11434/v1") == 7,
+              "model catalog provider detection and /models remote fetch");
+        Check(await ModelCatalog.TestConnectionAsync(api) >= 0, "AI connection latency test");
+        byte[] sampleWav = VoiceWav.WrapPcm16(new byte[3200], 16000);
+        Check(sampleWav.Length == 3244 && sampleWav[0] == 'R' && sampleWav[1] == 'I' &&
+                  sampleWav[8] == 'W' && sampleWav[9] == 'A',
+              "WAV PCM16 encoder");
+        Check(await VoiceWav.TranscribeAsync(api, sampleWav) == "打开记事本",
+              "Whisper /audio/transcriptions client");
+        Check(Pet.ComputeClickThroughExStyle(0, true) == 0x00080020 &&
+                  Pet.ComputeClickThroughExStyle(0x00080020, false) == 0x00080000,
+              "click-through WS_EX_LAYERED + WS_EX_TRANSPARENT flags");
         Check(Updater.ResolveRepo(new Options()) == "xingtongl5-cyber/mochi-pet",
               "updater default repo binding");
         Check(Updater.NormalizeRepo("demo/mochi") == "demo/mochi" &&
@@ -450,13 +465,16 @@ partial class Pet
             throw new Exception("Dark theme");
         Settings();
         dialog.UpdateLayout();
+        var modelCombo = Controls<ComboBox>(dialog).Skip(1).First();
+        modelCombo.Text = "test-model";
         var inputs = Controls<TextBox>(dialog).ToArray();
-        inputs.Single(t => t.Text == o.Model).Text = "test-model";
         inputs.Last().Text = "https://github.com/demo/mochi.git";
         Controls<PasswordBox>(dialog).Single().Password = "fake";
-        if (!Controls<Button>(dialog).Any(b => b.Content as string == "检查并更新") ||
+        if (!Controls<Button>(dialog).Any(b => b.Content as string == "拉取可用模型") ||
+            !Controls<Button>(dialog).Any(b => b.Content as string == "测试连接") ||
+            !Controls<Button>(dialog).Any(b => b.Content as string == "检查并更新") ||
             !Controls<Button>(dialog).Any(b => b.Content as string == "打开发布页"))
-            throw new Exception("Update controls missing");
+            throw new Exception("Settings model/update controls missing");
         ClickControl("保存设置");
         var saved = Options.Load();
         if (saved.Key != "fake" || saved.Model != "test-model" || saved.Theme != 2 ||
@@ -567,6 +585,41 @@ partial class Pet
             if (pk < 0f || pk > 2f)
                 throw new Exception("AudioMeter peak out of range: " + pk);
         }
+        // Verify click-through toggle visual state, VPet jobs/achievements, toy ball, and RPS game
+        SetClickThrough(true);
+        if (!clickThrough || Math.Abs(cat.Opacity - 0.50) > 0.05)
+            throw new Exception("Click-through enable visual state");
+        SetClickThrough(false);
+        if (clickThrough || Math.Abs(cat.Opacity - 1.0) > 0.05)
+            throw new Exception("Click-through disable visual state");
+        int fishBeforeJob = o.Fish;
+        StartActivity("express");
+        if (activeJob == null || activityPill.Visibility != Visibility.Visible)
+            throw new Exception("VPet activity start");
+        StopActivity(true);
+        if (activeJob != null || o.Fish != fishBeforeJob + 3 || o.JobsDone < 1 ||
+            !UnlockedAchievements(o).Any(a => a.Contains("勤劳小邮差")))
+            throw new Exception("VPet activity completion and achievement");
+        ToggleToyBall();
+        if (toyBall == null)
+            throw new Exception("Toy ball spawn");
+        ToggleToyBall();
+        if (toyBall != null)
+            throw new Exception("Toy ball close");
+        RockPaperScissors();
+        Shot("rps");
+        if (!Controls<Button>(dialog).Any(b => b.Content as string == "石头"))
+            throw new Exception("RPS UI missing");
+        Chat(false);
+        dialog.UpdateLayout();
+        if (!Controls<Button>(dialog).Any(b => b.Content as string == "本地语音") ||
+            !Controls<Button>(dialog).Any(b => b.Content as string == "系统听写") ||
+            !Controls<Button>(dialog).Any(b => b.Content as string == "云端语音") ||
+            !Controls<ComboBox>(dialog).Any())
+            throw new Exception("Chat voice and quick model switcher controls missing");
+        if (Resolve("丢球") == null || Resolve("开始打工") == null || Resolve("猜拳") == null ||
+            Resolve("开启鼠标穿透") == null)
+            throw new Exception("Play/click-through local commands missing");
         Console.WriteLine("PASS scale, themes, model, companion, switch positions, dropdown, LAN expander, " +
                           "pairing UI, petting zones, bond progression, character hub, window snap, audio meter " +
                           "and settings persistence");

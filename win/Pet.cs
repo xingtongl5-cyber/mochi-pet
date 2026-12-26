@@ -96,7 +96,20 @@ partial class Pet : Window
         g.Children.Add(card);
         g.Children.Add(cat);
         InitInteractionLayers(g);
+        InitActivityPill(g);
         ScalePet();
+        LocationChanged += (s, e) =>
+        {
+            if (!draggingPet)
+                return;
+            var now = DateTime.UtcNow;
+            double dt = Math.Max(0.012, (now - dragPrevTime).TotalSeconds);
+            dragLastVx = Math.Max(-22, Math.Min(22, (Left - dragPrevX) / (dt * 60.0)));
+            dragLastVy = Math.Max(-22, Math.Min(22, (Top - dragPrevY) / (dt * 60.0)));
+            dragPrevX = Left;
+            dragPrevY = Top;
+            dragPrevTime = now;
+        };
         card.MouseLeftButtonDown += (s, e) =>
         {
             ttl = 1;
@@ -107,7 +120,7 @@ partial class Pet : Window
         {
             if (e.ClickCount == 2)
             {
-                Chat();
+                Chat(false);
                 return;
             }
             chasing = false;
@@ -117,6 +130,11 @@ partial class Pet : Window
             var clickPos = e.GetPosition(cat);
             var x = Left;
             var y = Top;
+            dragPrevX = x;
+            dragPrevY = y;
+            dragLastVx = dragLastVy = 0;
+            dragPrevTime = DateTime.UtcNow;
+            draggingPet = true;
             try
             {
                 DragMove();
@@ -124,29 +142,31 @@ partial class Pet : Window
             catch
             {
             }
+            draggingPet = false;
             OnPetDragFinished(x, y, clickPos);
         };
-        cat.MouseRightButtonUp += (s, e) => Menu();
+        cat.MouseRightButtonUp += (s, e) => ShowPetContextMenu();
         tray = new Forms.NotifyIcon { Icon = System.Drawing.SystemIcons.Information,
-                                      Text = "团子 · 右键打开菜单", Visible = true };
+                                      Text = "团子 · 右键托盘或桌宠菜单", Visible = true,
+                                      ContextMenuStrip = BuildTrayMenu() };
         tray.MouseClick += (s, e) =>
             Dispatcher.Invoke(new Action(() =>
                                          {
-                                             if (e.Button == Forms.MouseButtons.Right)
-                                                 Menu();
-                                             else
+                                             if (e.Button == Forms.MouseButtons.Left)
                                              {
                                                  if (clickThrough)
                                                      SetClickThrough(false);
-                                                 sideHidden = 0;
-                                                 peeking = false;
-                                                 Left = area.Right - Width - 22;
-                                                 Top = area.Bottom - Height - 10;
-                                                 Show();
+                                                 if (!IsVisible)
+                                                     Show();
+                                                 if (trayShowItem != null)
+                                                     trayShowItem.Text = "隐藏桌宠 (Ctrl+Alt+M)";
+                                                 Activate();
                                              }
                                          }));
         Closed += (s, e) =>
         {
+            UnregisterGlobalHotkeys();
+            CloseToyBall();
             clock.Stop();
             if (fxTimer != null)
                 fxTimer.Stop();
@@ -168,10 +188,11 @@ partial class Pet : Window
         };
         Loaded += (s, e) =>
         {
+            RegisterGlobalHotkeys();
             cat.Play(1);
             bool checkedIn = TryDailyCheckIn();
             if (o.Talk && !Quiet)
-                Say(o.Love <= 3 ? "我是团子！摸摸我的头、双击聊天，右键回小屋。"
+                Say(o.Love <= 3 ? "我是团子！摸摸我的头、双击聊天，右键打开快捷菜单。"
                     : checkedIn ? Greeting(DateTime.Now.Hour) + " 今日签到小鱼干 +5！"
                                 : Greeting(DateTime.Now.Hour));
             LoadLetters();
@@ -220,6 +241,7 @@ partial class Pet : Window
     {
         ticks++;
         CheckTimers();
+        TickActivity();
         UpdateCareStats();
         StepWindowDock();
         CheckMusicAndWork();

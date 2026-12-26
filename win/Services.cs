@@ -19,9 +19,11 @@ class Options
     public int Size = 100;
     public int Theme = 0;
     public int Love = 0, Mood = 85, Hunger = 80, Fish = 10;
+    public int PetCount = 0, BallCatches = 0, JobsDone = 0, RpsWins = 0;
     public bool Eco = true, AutoScene, SimpleMode, Gravity = true, Patrol = true, LanDiscover = true;
     public bool WindowSnap = true, MusicDance = true, WorkBuddy = true;
     public bool ControlVision = true, ControlConfirmEveryStep = false;
+    public List<string> SavedModels = new List<string>();
     public int TalkMinutes = 0, QuietFrom = 23, QuietTo = 7;
     public bool Talk = true;
     public string LanId = global::Room.Token();

@@ -130,7 +130,14 @@
               </Border>
             </ControlTemplate></ToggleButton.Template>
           </ToggleButton>
-          <ContentPresenter Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" Margin="9,0,24,0" IsHitTestVisible="False" VerticalAlignment="Center" ClipToBounds="True"/>
+          <ContentPresenter x:Name="ContentSite" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" Margin="9,0,24,0" IsHitTestVisible="False" VerticalAlignment="Center" ClipToBounds="True"/>
+          <TextBox x:Name="PART_EditableTextBox" Visibility="Hidden" Margin="9,0,24,0" VerticalAlignment="Center" VerticalContentAlignment="Center" Foreground="@Ink" CaretBrush="@Blue" SelectionBrush="@Blue" IsReadOnly="{TemplateBinding IsReadOnly}">
+            <TextBox.Template>
+              <ControlTemplate TargetType="TextBox">
+                <ScrollViewer x:Name="PART_ContentHost" Focusable="False" VerticalAlignment="Center" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
+              </ControlTemplate>
+            </TextBox.Template>
+          </TextBox>
           <Popup x:Name="PART_Popup" IsOpen="{Binding IsDropDownOpen,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}" AllowsTransparency="True" Placement="Bottom" PopupAnimation="Fade" Focusable="False">
             <Border CornerRadius="10" Padding="4" Margin="0,3" MinWidth="{Binding ActualWidth,RelativeSource={RelativeSource TemplatedParent}}" MaxWidth="472" Background="@Popup" BorderBrush="@Edge" BorderThickness="1">
               <ScrollViewer MaxHeight="{TemplateBinding MaxDropDownHeight}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><ItemsPresenter/></ScrollViewer>
@@ -138,6 +145,7 @@
           </Popup>
         </Grid>
         <ControlTemplate.Triggers>
+          <Trigger Property="IsEditable" Value="True"><Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Visible"/><Setter TargetName="ContentSite" Property="Visibility" Value="Hidden"/></Trigger>
           <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="ring" Property="Opacity" Value="1"/></Trigger>
         </ControlTemplate.Triggers>
       </ControlTemplate>

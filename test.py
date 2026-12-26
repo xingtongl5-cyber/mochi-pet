@@ -79,6 +79,16 @@ class API(BaseHTTPRequestHandler):
    self.send_header('Content-Length',str(len(payload)))
    self.end_headers()
    self.wfile.write(payload)
+  elif self.path=='/v1/models':
+   payload=json.dumps({
+    'object':'list',
+    'data':[{'id':'gpt-4o-mini'},{'id':'deepseek-chat'},{'id':'qwen-plus'}]
+   }).encode('utf-8')
+   self.send_response(200)
+   self.send_header('Content-Type','application/json')
+   self.send_header('Content-Length',str(len(payload)))
+   self.end_headers()
+   self.wfile.write(payload)
   elif self.path=='/download/Mochi-Windows.zip':
    self.send_response(200)
    self.send_header('Content-Type','application/zip')
@@ -97,10 +107,20 @@ class API(BaseHTTPRequestHandler):
    self.end_headers()
    self.wfile.write(b'{"event":"message"}')
    return
+  if self.path=='/v1/audio/transcriptions':
+   raw=self.rfile.read(int(self.headers['Content-Length']))
+   assert b'RIFF' in raw and b'WAVEfmt ' in raw
+   payload=json.dumps({'text':'打开记事本'}).encode('utf-8')
+   self.send_response(200)
+   self.send_header('Content-Type','application/json')
+   self.send_header('Content-Length',str(len(payload)))
+   self.end_headers()
+   self.wfile.write(payload)
+   return
   assert self.path=='/v1/chat/completions'
   assert self.headers['Authorization']=='Bearer fake'
   body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-  assert body['model']=='mock' and body['messages'][-1]['content']=='hi'
+  assert body['model']=='mock' and body['messages'][-1]['content'] in ('hi','Reply with OK')
   self.send_response(200)
   self.end_headers()
   self.wfile.write(b'{"choices":[{"message":{"content":"pong"}}]}')

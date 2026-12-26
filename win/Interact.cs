@@ -28,6 +28,10 @@ partial class Pet
     [DllImport("user32.dll")]
     static extern int SetWindowLong(IntPtr hwnd, int index, int style);
     [DllImport("user32.dll")]
+    static extern bool RegisterHotKey(IntPtr hwnd, int id, uint fsModifiers, uint vk);
+    [DllImport("user32.dll")]
+    static extern bool UnregisterHotKey(IntPtr hwnd, int id);
+    [DllImport("user32.dll")]
     static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")]
     static extern bool GetWindowRect(IntPtr hwnd, out WinRect rect);
@@ -59,11 +63,14 @@ partial class Pet
     DateTime lastRubReward = DateTime.MinValue;
 
     // Physics / edge hide / autonomous patrol / window-top sitting / music dance state.
-    double fallVy;
+    double fallVy, fallVx;
     bool falling;
     int sideHidden; // -1 = tucked left, 0 = normal, +1 = tucked right
     bool peeking;
     bool clickThrough;
+    bool draggingPet;
+    double dragPrevX, dragPrevY, dragLastVx, dragLastVy;
+    DateTime dragPrevTime = DateTime.MinValue;
     int nextPatrolTick = 50;
     double patrolTargetX;
     bool patrolling;
@@ -74,6 +81,9 @@ partial class Pet
     int lastMusicAnimTick = -20;
     int activeInputStreak;
     int lastWorkCheerTick = -600;
+    System.Windows.Forms.ToolStripMenuItem trayThroughItem;
+    System.Windows.Forms.ToolStripMenuItem trayShowItem;
+    bool hotkeysBound;
 
     public static bool ComputeWindowSnap(Rect winRect, Rect workArea, double petLeft, double petTop,
                                          double petWidth, double petHeight, out double snapTop)
@@ -159,15 +169,18 @@ partial class Pet
         Top = winRect.Top - Height + 12;
     }
 
-    void StartGravityFall()
+    void StartGravityFall(double initVx = 0, double initVy = 1.5)
     {
         var area = SystemParameters.WorkArea;
         double floorTop = area.Bottom - Height - 10;
-        if (o.Gravity && Top < floorTop - 20)
+        if (o.Gravity && (Top < floorTop - 16 || Math.Abs(initVx) > 2.5 || initVy < -2.0))
         {
             falling = true;
-            fallVy = 1.5;
+            fallVx = Math.Max(-22, Math.Min(22, initVx));
+            fallVy = Math.Max(-22, Math.Min(16, initVy));
             cat.Play(2);
+            if (initVy < -6 || Top < area.Top + 120)
+                Say(Pick("哇啊飞起来啦——", "呼呼～高空跳伞开始！"));
             physicsTimer.Start();
         }
     }
@@ -317,23 +330,23 @@ partial class Pet
             };
             strip.Children.Add(b);
         };
-        addBtn("摸头", "摸摸头", () => HandleHit(HitZone.Head));
-        addBtn("喂食", "喂一条小鱼干", () => Feed());
-        addBtn("角色", "更换人物与头饰", CharacterHub);
-        addBtn("聊天", "打开 AI 聊天", Chat);
-        addBtn("好友", "好友信箱与邀请码", Inbox);
-        addBtn("穿透", "切换鼠标穿透（托盘可恢复）", ToggleClickThrough);
+        addBtn("抛球", "抛出物理逗猫球一起玩", ToggleToyBall);
+        addBtn("打工", "开始快捷打工/专注赚鱼干", () => StartActivity("express"));
+        addBtn("语音", "打开本地语音控制", () => Chat(true));
+        addBtn("聊天", "打开 AI 聊天", () => Chat(false));
+        addBtn("穿透", "开启鼠标穿透（Ctrl+Alt+T 恢复）", ToggleClickThrough);
+        addBtn("小屋", "打开团子小屋", Menu);
 
         var bar = new Border {
             Child = strip,
-            Background = new SolidColorBrush(Color.FromArgb(236, 252, 252, 254)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(46, 0, 0, 0)),
+            Background = new SolidColorBrush(Color.FromArgb(242, 252, 252, 254)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(52, 0, 0, 0)),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(12),
             Padding = new Thickness(4, 3, 4, 3),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(0, 0, 0, 182),
+            Margin = new Thickness(0, 0, 0, 162),
             Visibility = Visibility.Collapsed
         };
         return bar;
@@ -342,7 +355,7 @@ partial class Pet
     void UpdateQuickBarMargin()
     {
         if (quickBar != null)
-            quickBar.Margin = new Thickness(0, 0, 0, 176 * o.Size / 100.0 + 4);
+            quickBar.Margin = new Thickness(0, 0, 0, Math.Max(110, 158 * o.Size / 100.0));
     }
 
     void OnPetMouseEnter(object sender, MouseEventArgs e)
@@ -382,6 +395,8 @@ partial class Pet
             if ((DateTime.UtcNow - lastRubReward).TotalMilliseconds < 1400)
                 return;
             lastRubReward = DateTime.UtcNow;
+            o.PetCount++;
+            cat.PulseSquash(1.12, 0.90);
             if (waveHead == true)
             {
                 cat.Play(1);
@@ -442,9 +457,11 @@ partial class Pet
             PopOutFromEdge();
             return;
         }
+        cat.PulseSquash(1.12, 0.89);
         switch (zone)
         {
         case HitZone.Head:
+            o.PetCount++;
             cat.Play(1);
             ApplyInteraction(1, 2, 0, rnd.Next(3) == 0 ? 1 : 0, "摸摸头 +1 亲密", true);
             Say(CurrentChar.PetLines != null && CurrentChar.PetLines.Length > 0
@@ -513,7 +530,9 @@ partial class Pet
         peeking = false;
         if (TryDockToForeground())
             return;
-        StartGravityFall();
+        bool flicked = (DateTime.UtcNow - dragPrevTime).TotalMilliseconds < 140 &&
+                       (Math.Abs(dragLastVx) > 3.5 || dragLastVy < -3.5);
+        StartGravityFall(flicked ? dragLastVx : 0, flicked ? dragLastVy : 1.5);
     }
 
     void StepPhysics()
@@ -522,26 +541,46 @@ partial class Pet
         double floorTop = area.Bottom - Height - 10;
         if (falling)
         {
-            fallVy = Math.Min(26, fallVy + 1.35);
+            fallVy = Math.Min(26, fallVy + 1.15);
+            Left += fallVx;
             Top += fallVy;
+            fallVx *= 0.96;
+            if (Left < area.Left - 36)
+            {
+                Left = area.Left - 36;
+                fallVx = Math.Abs(fallVx) * 0.65;
+            }
+            else if (Left + Width > area.Right + 36)
+            {
+                Left = area.Right + 36 - Width;
+                fallVx = -Math.Abs(fallVx) * 0.65;
+            }
+            if (Top < area.Top - 60)
+            {
+                Top = area.Top - 60;
+                fallVy = Math.Abs(fallVy) * 0.5;
+            }
             if (Top >= floorTop)
             {
                 Top = floorTop;
                 falling = false;
+                fallVx = 0;
                 fallVy = 0;
                 cat.Play(1);
+                cat.PulseSquash(1.20, 0.82);
                 SpawnEffect("安全着陆!", false);
             }
             return;
         }
         if (patrolling)
         {
-            if (chasing || dialog != null || !IsVisible || sideHidden != 0)
+            if (chasing || toyBall != null || dialog != null || !IsVisible || sideHidden != 0)
             {
                 StopPatrol();
                 return;
             }
             double dx = patrolTargetX - Left;
+            cat.FlipX = dx < 0;
             if (Math.Abs(dx) <= 2.5)
             {
                 Left = patrolTargetX;
@@ -558,6 +597,7 @@ partial class Pet
     {
         patrolling = false;
         cat.Running(false);
+        cat.FlipX = false;
         if (!falling)
             physicsTimer.Stop();
     }
@@ -565,8 +605,8 @@ partial class Pet
     void MaybeStartPatrol()
     {
         if (!o.Patrol || o.Eco || away || Quiet || busy || running || agentRunning || chasing || falling || patrolling ||
-            sideHidden != 0 || dockedHwnd != IntPtr.Zero || dialog != null || !IsVisible ||
-            ticks < nextPatrolTick)
+            toyBall != null || activeJob != null || sideHidden != 0 || dockedHwnd != IntPtr.Zero ||
+            dialog != null || !IsVisible || ticks < nextPatrolTick)
             return;
         nextPatrolTick = ticks + rnd.Next(55, 110);
         var area = SystemParameters.WorkArea;
@@ -658,6 +698,14 @@ partial class Pet
         SetClickThrough(!clickThrough);
     }
 
+    public static int ComputeClickThroughExStyle(int currentExStyle, bool enable)
+    {
+        const int WS_EX_TRANSPARENT = 0x00000020;
+        const int WS_EX_LAYERED = 0x00080000;
+        int layered = currentExStyle | WS_EX_LAYERED;
+        return enable ? (layered | WS_EX_TRANSPARENT) : (layered & ~WS_EX_TRANSPARENT);
+    }
+
     void SetClickThrough(bool enable)
     {
         clickThrough = enable;
@@ -665,15 +713,185 @@ partial class Pet
         if (hwnd != IntPtr.Zero)
         {
             int ex = GetWindowLong(hwnd, -20);
-            SetWindowLong(hwnd, -20, enable ? (ex | 0x20) : (ex & ~0x20));
+            int next = ComputeClickThroughExStyle(ex, enable);
+            SetWindowLong(hwnd, -20, next);
+            // SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED
+            SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020);
         }
+        cat.Opacity = enable ? 0.50 : 1.0;
+        if (trayThroughItem != null)
+            trayThroughItem.Checked = enable;
+        if (tray != null)
+            tray.Text = enable ? "团子 · 鼠标穿透中（Ctrl+Alt+T 恢复）" : "团子 · 右键托盘或桌宠菜单";
         if (enable)
         {
             quickBar.Visibility = Visibility.Collapsed;
-            Say("已开启鼠标穿透，单击托盘图标即可恢复互动。");
+            Say("已开启鼠标穿透（半透明）。按 Ctrl+Alt+T 或右键托盘可随时恢复。");
+            try
+            {
+                if (tray != null)
+                    tray.ShowBalloonTip(3500, "团子 · 鼠标穿透已开启",
+                                        "按 Ctrl+Alt+T 或单击/右键托盘图标即可恢复互动。",
+                                        System.Windows.Forms.ToolTipIcon.Info);
+            }
+            catch
+            {
+            }
         }
         else
-            Say("已恢复桌宠互动！");
+        {
+            cat.PulseSquash(1.10, 0.90);
+            Say("已关闭鼠标穿透，恢复互动啦！");
+        }
         UpdateBadge();
+    }
+
+    void RegisterGlobalHotkeys()
+    {
+        if (hotkeysBound)
+            return;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero)
+            return;
+        var src = HwndSource.FromHwnd(hwnd);
+        if (src == null)
+            return;
+        src.AddHook(HotkeyWndProc);
+        // MOD_ALT (1) | MOD_CONTROL (2) | MOD_NOREPEAT (0x4000)
+        RegisterHotKey(hwnd, 9001, 0x4003, 0x54); // Ctrl+Alt+T -> toggle click-through
+        RegisterHotKey(hwnd, 9002, 0x4003, 0x4D); // Ctrl+Alt+M -> toggle show/hide pet
+        hotkeysBound = true;
+    }
+
+    void UnregisterGlobalHotkeys()
+    {
+        if (!hotkeysBound)
+            return;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero)
+        {
+            UnregisterHotKey(hwnd, 9001);
+            UnregisterHotKey(hwnd, 9002);
+        }
+        hotkeysBound = false;
+    }
+
+    IntPtr HotkeyWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == 0x0312) // WM_HOTKEY
+        {
+            int id = wParam.ToInt32();
+            if (id == 9001)
+            {
+                ToggleClickThrough();
+                handled = true;
+            }
+            else if (id == 9002)
+            {
+                if (IsVisible)
+                    Hide();
+                else
+                    Show();
+                if (trayShowItem != null)
+                    trayShowItem.Text = IsVisible ? "隐藏桌宠 (Ctrl+Alt+M)" : "显示桌宠 (Ctrl+Alt+M)";
+                handled = true;
+            }
+        }
+        return IntPtr.Zero;
+    }
+
+    void ShowPetContextMenu()
+    {
+        var menu = new ContextMenu();
+        Action<string, Action> add = (title, act) =>
+        {
+            var mi = new MenuItem { Header = title };
+            mi.Click += (s, e) => act();
+            menu.Items.Add(mi);
+        };
+        var openHome = new MenuItem { Header = "打开团子小屋", FontWeight = FontWeights.SemiBold };
+        openHome.Click += (s, e) => Menu();
+        menu.Items.Add(openHome);
+        menu.Items.Add(new Separator());
+        add(toyBall != null ? "收起逗猫球" : "抛逗猫球玩耍", ToggleToyBall);
+        var workMenu = new MenuItem { Header = activeJob != null ? ("正在" + activeJob.Verb + "…") : "打工赚钱 / 专注" };
+        if (activeJob != null)
+        {
+            var stopMi = new MenuItem { Header = "提前结束当前任务" };
+            stopMi.Click += (s, e) => StopActivity(false);
+            workMenu.Items.Add(stopMi);
+        }
+        else
+        {
+            foreach (var job in Activities)
+            {
+                var j = job;
+                var jm = new MenuItem { Header = j.Name + " · +" + j.FishReward + "鱼" };
+                jm.Click += (s, e) => StartActivity(j.Id);
+                workMenu.Items.Add(jm);
+            }
+        }
+        menu.Items.Add(workMenu);
+        add("猜拳小游戏", RockPaperScissors);
+        add("喂一条小鱼干", Feed);
+        menu.Items.Add(new Separator());
+        add("本地语音控制", () => Chat(true));
+        add("打开 AI 聊天", () => Chat(false));
+        add("AI 自主操控电脑", Tools);
+        add("角色库与换装", CharacterHub);
+        menu.Items.Add(new Separator());
+        var throughMi = new MenuItem { Header = "鼠标穿透 (Ctrl+Alt+T)", IsCheckable = true, IsChecked = clickThrough };
+        throughMi.Click += (s, e) => ToggleClickThrough();
+        menu.Items.Add(throughMi);
+        add("隐藏桌宠 (Ctrl+Alt+M)", () =>
+        {
+            Hide();
+            if (trayShowItem != null)
+                trayShowItem.Text = "显示桌宠 (Ctrl+Alt+M)";
+        });
+        menu.PlacementTarget = cat;
+        menu.IsOpen = true;
+    }
+
+    System.Windows.Forms.ContextMenuStrip BuildTrayMenu()
+    {
+        var strip = new System.Windows.Forms.ContextMenuStrip();
+        Action<string, Action> add = (title, act) =>
+            strip.Items.Add(title, null, (s, e) => Dispatcher.BeginInvoke(act));
+        add("打开团子小屋", Menu);
+        add("本地语音控制", () => Chat(true));
+        add("AI 操控电脑", Tools);
+        add("抛逗猫球玩耍", ToggleToyBall);
+        strip.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+        trayThroughItem = new System.Windows.Forms.ToolStripMenuItem("鼠标穿透 (Ctrl+Alt+T)") {
+            CheckOnClick = false, Checked = clickThrough
+        };
+        trayThroughItem.Click += (s, e) => Dispatcher.BeginInvoke(new Action(ToggleClickThrough));
+        strip.Items.Add(trayThroughItem);
+        trayShowItem = new System.Windows.Forms.ToolStripMenuItem("隐藏桌宠 (Ctrl+Alt+M)");
+        trayShowItem.Click += (s, e) => Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (IsVisible)
+                Hide();
+            else
+                Show();
+            trayShowItem.Text = IsVisible ? "隐藏桌宠 (Ctrl+Alt+M)" : "显示桌宠 (Ctrl+Alt+M)";
+        }));
+        strip.Items.Add(trayShowItem);
+        add("回到屏幕右下角", () =>
+        {
+            if (clickThrough)
+                SetClickThrough(false);
+            sideHidden = 0;
+            peeking = false;
+            dockedHwnd = IntPtr.Zero;
+            var a = SystemParameters.WorkArea;
+            Left = a.Right - Width - 22;
+            Top = a.Bottom - Height - 10;
+            Show();
+        });
+        strip.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+        add("退出团子", Close);
+        return strip;
     }
 }

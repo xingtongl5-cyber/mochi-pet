@@ -1,4 +1,6 @@
 using System;
+using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Net.WebSockets;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -166,15 +168,79 @@ class Gateway
         }
     }
 }
+static class VoiceWav
+{
+    public static byte[] WrapPcm16(byte[] pcm, int sampleRate = 16000)
+    {
+        int len = pcm == null ? 0 : pcm.Length;
+        using (var ms = new System.IO.MemoryStream(44 + len))
+        using (var bw = new System.IO.BinaryWriter(ms))
+        {
+            bw.Write(Encoding.ASCII.GetBytes("RIFF"));
+            bw.Write(36 + len);
+            bw.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
+            bw.Write(16);
+            bw.Write((short)1);
+            bw.Write((short)1);
+            bw.Write(sampleRate);
+            bw.Write(sampleRate * 2);
+            bw.Write((short)2);
+            bw.Write((short)16);
+            bw.Write(Encoding.ASCII.GetBytes("data"));
+            bw.Write(len);
+            if (len > 0)
+                bw.Write(pcm);
+            return ms.ToArray();
+        }
+    }
+
+    public static Uri TranscribeEndpoint(Options o)
+    {
+        string raw = (o == null ? "" : o.Url ?? "").Trim().TrimEnd('/');
+        if (raw.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase))
+            raw = raw.Substring(0, raw.Length - "/chat/completions".Length).TrimEnd('/');
+        var u = new Uri(raw + "/audio/transcriptions");
+        if ((u.Scheme != "https" && !(u.IsLoopback && u.Scheme == "http")) || u.Query != "" ||
+            u.Fragment != "" || u.UserInfo != "")
+            throw new InvalidOperationException("请先在偏好设置填写有效的语音转写接口地址");
+        return u;
+    }
+
+    public static async Task<string> TranscribeAsync(Options o, byte[] wavBytes, string model = "whisper-1")
+    {
+        using (var http = Network.Open(1024 * 1024))
+        using (var form = new MultipartFormDataContent())
+        using (var req = new HttpRequestMessage(HttpMethod.Post, TranscribeEndpoint(o)))
+        {
+            if (!string.IsNullOrWhiteSpace(o.Key))
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", o.Key.Trim());
+            var file = new ByteArrayContent(wavBytes);
+            file.Headers.ContentType = new MediaTypeHeaderValue("audio/wav");
+            form.Add(file, "file", "speech.wav");
+            form.Add(new StringContent(model), "model");
+            form.Add(new StringContent("zh"), "language");
+            req.Content = form;
+            using (var res = await http.SendAsync(req))
+            {
+                if (!res.IsSuccessStatusCode)
+                    throw new InvalidOperationException("语音转写接口返回 HTTP " + (int)res.StatusCode);
+                string body = await res.Content.ReadAsStringAsync();
+                var dict = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(body);
+                if (dict != null && dict.ContainsKey("text") && dict["text"] != null)
+                    return Convert.ToString(dict["text"]).Trim();
+                return "";
+            }
+        }
+    }
+}
+
 partial class Pet
 {
-    void Kalino(Panel panel, TextBox input, TextBlock status)
+    void WhisperVoice(Panel panel, TextBox input, TextBlock status)
     {
         CancellationTokenSource cancel = null;
-        var button = Btn("Kalino 语音",
-                         () =>
-                         {},
-                         Mint, Ink);
+        var button = Btn("云端语音", () => {}, Mint, Ink);
+        button.ToolTip = "录制麦克风并发送到已配置的兼容 Whisper 接口，或本机 Kalino(8895)";
         panel.Children.Add(button);
         OnLeave(() =>
         {
@@ -188,35 +254,78 @@ partial class Pet
                 cancel.Cancel();
                 return;
             }
-            cancel = new CancellationTokenSource(25000);
-            button.Content = "停止录音";
-            status.Text = "正在连接本机 Kalino…";
+            if (string.IsNullOrWhiteSpace(o.Key) && o.Endpoint().Host == "api.openai.com")
+            {
+                // Try local Kalino gateway if user has no cloud API key configured.
+                cancel = new CancellationTokenSource(20000);
+                button.Content = "停止收音";
+                status.Text = "未配置云端 API Key，正在尝试本机 Kalino(8895)…";
+                try
+                {
+                    string result = await Gateway.Listen(
+                        part => { status.Text = "本机 Kalino 正在听…"; input.Text = part; }, cancel.Token);
+                    if (!cancel.IsCancellationRequested)
+                    {
+                        input.Text = result;
+                        status.Text = "识别完成，确认后发送或点 AI 控电脑。";
+                    }
+                }
+                catch
+                {
+                    status.Text = "请直接使用左侧「本地语音」或「系统听写」，或在偏好设置填入 API Key 后用云端语音。";
+                }
+                finally
+                {
+                    cancel.Dispose();
+                    cancel = null;
+                    button.Content = "云端语音";
+                }
+                return;
+            }
+            cancel = new CancellationTokenSource(15000);
+            button.Content = "完成并转写";
+            status.Text = "正在录音（最长 15 秒），说完后点击「完成并转写」…";
+            var pcm = new System.IO.MemoryStream();
             try
             {
-                string result = await Gateway.Listen(
-                    part =>
-                    {
-                        status.Text = "正在听 · 最长 25 秒";
-                        input.Text = part;
-                    },
-                    cancel.Token);
-                if (!cancel.IsCancellationRequested)
+                using (var mic = new Recorder())
                 {
-                    input.Text = result;
-                    status.Text = "识别结束。确认文字后发送，或请 AI 拆解任务。";
+                    while (!cancel.IsCancellationRequested)
+                    {
+                        byte[] chunk = mic.Read();
+                        if (chunk != null && chunk.Length > 0)
+                            pcm.Write(chunk, 0, chunk.Length);
+                        await Task.Delay(25);
+                    }
                 }
+                if (pcm.Length < 1600)
+                {
+                    status.Text = "录音时间太短，请再试一次。";
+                    return;
+                }
+                status.Text = "正在调用 " + o.Endpoint().Host + " 转写语音…";
+                string text = await VoiceWav.TranscribeAsync(o, VoiceWav.WrapPcm16(pcm.ToArray()));
+                if (!string.IsNullOrWhiteSpace(text))
+                {
+                    input.Text = text;
+                    status.Text = "转写完成：" + text;
+                }
+                else
+                    status.Text = "未识别到清晰人声，请重试。";
             }
-            catch
+            catch (Exception ex)
             {
-                status.Text = cancel.IsCancellationRequested
-                                  ? "录音已停止"
-                                  : "请检查麦克风和本地 kalino-hear 服务（端口 8895）";
+                status.Text = "云端语音失败：" + ex.Message + "（可直接用左侧「本地语音」）";
             }
             finally
             {
-                cancel.Dispose();
-                cancel = null;
-                button.Content = "Kalino 语音";
+                pcm.Dispose();
+                if (cancel != null)
+                {
+                    cancel.Dispose();
+                    cancel = null;
+                }
+                button.Content = "云端语音";
             }
         };
     }

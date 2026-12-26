@@ -86,13 +86,8 @@ partial class Pet
         bar.Child = fill;
         words.Children.Add(bar);
         var tiles = new UniformGrid { Columns = 4, Margin = new Thickness(0, 0, 0, 0) };
-        string[] labels = { "摸摸头", "喂小鱼", "追鼠标", "打个盹" };
-        Action[] actions = { () => HandleHit(HitZone.Head), Feed, Chase,
-                             () =>
-                             {
-                                 cat.Play(5);
-                                 Say("就眯一小会儿……");
-                             } };
+        string[] labels = { "摸摸头", "抛逗猫球", "喂小鱼", "猜拳战" };
+        Action[] actions = { () => HandleHit(HitZone.Head), ToggleToyBall, Feed, RockPaperScissors };
         for (int i = 0; i < 4; i++)
         {
             var a = actions[i];
@@ -107,7 +102,7 @@ partial class Pet
             b.Margin = new Thickness(0);
             b.Height = 46;
             var tile = new StackPanel { Orientation = Orientation.Horizontal };
-            var glyph = new[] { "spark", "fish", "cursor", "moon" }[i];
+            var glyph = new[] { "spark", "cursor", "fish", "moon" }[i];
             tile.Children.Add(LineIcon(glyph, Ink));
             var label = Txt(labels[i], 13, Ink);
             tile.Children.Add(label);
@@ -115,6 +110,45 @@ partial class Pet
             tiles.Children.Add(b);
         }
         AddLine(back, tiles);
+        var jobsGrid = new UniformGrid { Columns = 3, Margin = new Thickness(8, 4, 0, 4) };
+        jobsGrid.Children.Add(Btn("快件 1分 · +3鱼",
+                                  () =>
+                                  {
+                                      dialog.Close();
+                                      StartActivity("express");
+                                  },
+                                  Mint, Ink));
+        jobsGrid.Children.Add(Btn("送信 5分 · +8鱼",
+                                  () =>
+                                  {
+                                      dialog.Close();
+                                      StartActivity("mail");
+                                  },
+                                  Mint, Ink));
+        jobsGrid.Children.Add(Btn("番茄专注 25分",
+                                  () =>
+                                  {
+                                      dialog.Close();
+                                      StartActivity("study");
+                                  },
+                                  Apricot, Ink));
+        var jobTitle = activeJob != null
+                           ? ("打工与专注 · 进行中（" + activeJob.Verb + " " + FormatMmSs(jobRemainingSec) + "）")
+                           : "打工赚小鱼与专注陪伴";
+        var jobsBox = Group(p, jobTitle);
+        AddLine(jobsBox, jobsGrid);
+        var achievements = UnlockedAchievements(o);
+        if (achievements.Count > 0)
+        {
+            var achWrap = new TextBlock {
+                Text = "已解锁成就：" + string.Join("  ·  ", achievements),
+                FontSize = 11,
+                Foreground = Brush(Soft),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(12, 4, 12, 8)
+            };
+            AddLine(jobsBox, achWrap);
+        }
         var snacks = new UniformGrid { Columns = 3, Margin = new Thickness(8, 4, 0, 4) };
         snacks.Children.Add(Btn("鲷鱼烧 · 1鱼",
                                 () =>
@@ -343,16 +377,96 @@ partial class Pet
         }
         else
         {
-            var server = Group(p, "AI 对话");
+            var server = Group(p, "AI 对话与模型选择");
+            int initPreset = ModelCatalog.DetectPresetIndex(o.Url);
+            var provider = new ComboBox {
+                ItemsSource = ModelCatalog.Presets.Select(pr => pr.Name).ToArray(),
+                SelectedIndex = initPreset,
+                Width = 272,
+                Padding = new Thickness(6, 4, 6, 4)
+            };
+            Setting(server, "模型服务商", "切换预设自动填充地址与常用模型", provider);
             var url = InputRow(server, "接口地址", "兼容 OpenAI 接口", o.Url, 512, 272);
-            var model = InputRow(server, "模型名称", "使用服务商提供的模型 ID", o.Model, 100, 272);
+            var modelBox = new ComboBox {
+                IsEditable = true,
+                ItemsSource = ModelCatalog.CandidateModels(initPreset, o),
+                Text = o.Model,
+                Width = 272,
+                Padding = new Thickness(6, 4, 6, 4)
+            };
+            Setting(server, "选择或输入模型", "下拉挑选、拉取远程模型或手写模型 ID", modelBox);
             var key = new PasswordBox { Password = o.Key, Width = 272 };
             Setting(server, "API Key", "当前账户 DPAPI 加密保存", key);
+            var modelStatus = Txt("", 11, Soft);
+            modelStatus.Margin = new Thickness(12, 0, 12, 8);
+            modelStatus.Visibility = Visibility.Collapsed;
+            List<string> fetchedList = o.SavedModels != null ? new List<string>(o.SavedModels) : new List<string>();
+            provider.SelectionChanged += (s, e) =>
+            {
+                int idx = provider.SelectedIndex;
+                if (idx < 0 || idx >= ModelCatalog.Presets.Length)
+                    return;
+                var preset = ModelCatalog.Presets[idx];
+                if (preset.BaseUrl != "")
+                    url.Text = preset.BaseUrl;
+                var cands = ModelCatalog.CandidateModels(idx, null, preset.Models);
+                modelBox.ItemsSource = cands;
+                if (preset.Models.Length > 0)
+                    modelBox.Text = preset.Models[0];
+            };
+            var fetchBtn = Btn("拉取可用模型",
+                               async () =>
+                               {
+                                   modelStatus.Visibility = Visibility.Visible;
+                                   modelStatus.Text = "正在向接口拉取可用模型列表…";
+                                   try
+                                   {
+                                       var remote = await ModelCatalog.FetchRemoteModelsAsync(url.Text, key.Password);
+                                       fetchedList = remote;
+                                       o.SavedModels = remote.Take(60).ToList();
+                                       SaveQuiet();
+                                       modelBox.ItemsSource = ModelCatalog.CandidateModels(
+                                           provider.SelectedIndex, null, remote);
+                                       if (string.IsNullOrWhiteSpace(modelBox.Text) ||
+                                           !remote.Contains(modelBox.Text.Trim(), StringComparer.OrdinalIgnoreCase))
+                                           modelBox.Text = remote[0];
+                                       modelStatus.Text = "已拉取 " + remote.Count + " 个可用模型，可在上方下拉框自由切换。";
+                                   }
+                                   catch (Exception ex)
+                                   {
+                                       modelStatus.Text = ex.Message;
+                                   }
+                               },
+                               Teal, "#FFFFFF");
+            var pingBtn = Btn("测试连接",
+                              async () =>
+                              {
+                                  modelStatus.Visibility = Visibility.Visible;
+                                  modelStatus.Text = "正在测试连接 " + modelBox.Text.Trim() + "…";
+                                  try
+                                  {
+                                      var probe = new Options {
+                                          Url = url.Text.Trim(),
+                                          Model = modelBox.Text.Trim(),
+                                          Key = key.Password.Trim()
+                                      };
+                                      long ms = await ModelCatalog.TestConnectionAsync(probe);
+                                      modelStatus.Text = "连接成功！响应耗时 " + ms + " ms。";
+                                  }
+                                  catch (Exception ex)
+                                  {
+                                      modelStatus.Text = "连接失败：" + ex.Message;
+                                  }
+                              },
+                              Mint, Ink);
+            Setting(server, "模型列表与连通性", "自动识别 OpenAI / DeepSeek / 通义 / Ollama 等", Row(fetchBtn, pingBtn));
+            AddLine(server, modelStatus);
             read = () =>
             {
                 v.Url = url.Text.Trim();
-                v.Model = model.Text.Trim();
+                v.Model = modelBox.Text.Trim();
                 v.Key = key.Password.Trim();
+                v.SavedModels = fetchedList.Take(60).ToList();
                 if (repoIn != null)
                 {
                     string rawRepo = repoIn.Text.Trim();
@@ -406,6 +520,10 @@ partial class Pet
                         v.LastCheckIn = o.LastCheckIn;
                         v.CharacterId = o.CharacterId;
                         v.Accessory = o.Accessory;
+                        v.PetCount = o.PetCount;
+                        v.BallCatches = o.BallCatches;
+                        v.JobsDone = o.JobsDone;
+                        v.RpsWins = o.RpsWins;
                         v.ControlVision = o.ControlVision;
                         v.ControlConfirmEveryStep = o.ControlConfirmEveryStep;
                         v.Save();
@@ -505,9 +623,38 @@ partial class Pet
     }
     void Chat()
     {
+        Chat(false);
+    }
+    void Chat(bool autoStartVoice)
+    {
         var p = Panel("聊天");
+        var modelPicker = new ComboBox {
+            IsEditable = true,
+            ItemsSource = ModelCatalog.CandidateModels(ModelCatalog.DetectPresetIndex(o.Url), o),
+            Text = o.Model,
+            Width = 220,
+            Padding = new Thickness(6, 3, 6, 3)
+        };
+        Action syncModel = () =>
+        {
+            string chosen = (modelPicker.Text ?? "").Trim();
+            if (chosen != "" && chosen != o.Model)
+            {
+                o.Model = chosen;
+                SaveQuiet();
+                Say("已切换对话模型为 " + chosen);
+            }
+        };
+        modelPicker.SelectionChanged += (s, e) =>
+            Dispatcher.BeginInvoke(new Action(syncModel));
+        modelPicker.LostFocus += (s, e) => syncModel();
+        var modelLbl = Txt("当前模型  ", 12, Soft);
+        modelLbl.VerticalAlignment = VerticalAlignment.Center;
+        var modelBar = Row(modelLbl, modelPicker, Btn("配置/拉取", Settings, Mint, Ink));
+        modelBar.Margin = new Thickness(0, 0, 0, 8);
+        p.Children.Add(modelBar);
         var greeting = Box(
-            Row(Art(4, 85), Txt("想聊点什么？我听着呢。\n也可以说「打开文档，然后打开记事本」。", 13, Ink)),
+            Row(Art(4, 85), Txt("想聊点什么？我听着呢。\n可以说「打开微信 / 丢球 / 开始打工」，或直接点下方本地语音。", 13, Ink)),
             Mint, 16, 8);
         if (history.Count == 0)
             p.Children.Add(greeting);
@@ -601,9 +748,11 @@ partial class Pet
         if (o.ReadAloud)
             controls.Children.Add(Btn("停止朗读", StopReading, Apricot, Ink));
         var audio = new StackPanel();
-        Label(p, "语音输入");
+        Label(p, "语音控制（内置本地语音，免外部服务）");
         p.Children.Add(audio);
-        SpeechButtons(audio, t);
+        var startVoice = SpeechButtons(audio, t);
+        if (autoStartVoice && startVoice != null)
+            Dispatcher.BeginInvoke(new Action(startVoice));
     }
 }
 partial class Pet

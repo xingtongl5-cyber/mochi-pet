@@ -20,7 +20,7 @@ sealed class ReleaseInfo
 
 static class Updater
 {
-    public const string AppVersion = "0.5.0";
+    public const string AppVersion = "0.6.0";
     public const string DefaultRepo = "xingtongl5-cyber/mochi-pet";
     const long MaxPackageBytes = 200L * 1024 * 1024;
     static readonly string[] AllowedHosts = {

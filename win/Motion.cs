@@ -13,8 +13,16 @@ partial class Cat
     int pose;
     public int Hold;
     public bool Eco;
+    public bool FlipX;
     public string Accessory = "none";
     public double BeatBounce;
+    double squashX = 1.0, squashY = 1.0;
+    public void PulseSquash(double sx = 1.12, double sy = 0.88)
+    {
+        squashX = sx;
+        squashY = sy;
+        InvalidateVisual();
+    }
     long until, start;
     int previous;
     long transition = -1000;
@@ -36,14 +44,22 @@ partial class Cat
         timer.Interval = TimeSpan.FromMilliseconds(20);
         timer.Tick += (s, e) =>
         {
+            bool squashing = Math.Abs(squashX - 1.0) > 0.005 || Math.Abs(squashY - 1.0) > 0.005;
+            if (squashing)
+            {
+                squashX += (1.0 - squashX) * 0.24;
+                squashY += (1.0 - squashY) * 0.24;
+                if (Math.Abs(squashX - 1.0) <= 0.005) squashX = 1.0;
+                if (Math.Abs(squashY - 1.0) <= 0.005) squashY = 1.0;
+            }
             if (until > 0 && watch.ElapsedMilliseconds >= until)
                 Switch(Hold, 0);
             var clip = FindClip(pose);
             int interval = clip!=null ? 13 :
-                Eco && pose == 0 && watch.ElapsedMilliseconds - start > 400 ? 58 : 20;
+                Eco && pose == 0 && !squashing && watch.ElapsedMilliseconds - start > 400 ? 58 : 20;
             if (timer.Interval.TotalMilliseconds != interval)
                 timer.Interval = TimeSpan.FromMilliseconds(interval);
-            if(clip!=null && displayed==clip && lastIndex==(watch.ElapsedMilliseconds-start)*clip.Rate/1000%clip.Count)
+            if(!squashing && clip!=null && displayed==clip && lastIndex==(watch.ElapsedMilliseconds-start)*clip.Rate/1000%clip.Count)
                 return;
             InvalidateVisual();
         };
@@ -127,8 +143,11 @@ partial class Cat
             Painted(now);
         double t = now * .001, age = (now - start) * .001;
         bool bounced = BeatBounce > 0.1;
+        bool transformed = FlipX || Math.Abs(squashX - 1.0) > 0.002 || Math.Abs(squashY - 1.0) > 0.002;
         if (bounced)
             d.PushTransform(new TranslateTransform(0, -BeatBounce));
+        if (transformed)
+            d.PushTransform(new ScaleTransform((FlipX ? -1.0 : 1.0) * squashX, squashY, 90, 170));
         try
         {
             if (DrawClip(d, now - start))
@@ -154,6 +173,8 @@ partial class Cat
         }
         finally
         {
+            if (transformed)
+                d.Pop();
             if (bounced)
                 d.Pop();
         }

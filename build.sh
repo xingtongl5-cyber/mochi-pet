@@ -9,7 +9,7 @@ compile_mochi -out:../dist/Pack.exe Pack.cs
 ../dist/Pack.exe
 m=C:/Windows/System32/WinMetadata
 build_pet() {
- compile_mochi -win32manifest:Mochi.manifest "$@" -r:"$f/System.Runtime.WindowsRuntime.dll" -r:"$f/System.Runtime.dll" -r:"$f/System.Numerics.Vectors.dll" -r:"$m/Windows.UI.winmd" -r:"$m/Windows.Foundation.winmd" -r:"$m/Windows.Graphics.winmd" -r:"$m/Windows.System.winmd" Backdrop.cs Room.cs Services.cs Update.cs AudioMeter.cs Bond.cs Characters.cs Interact.cs DesktopControl.cs DesktopAgent.cs Pet.cs Friends.cs Pairing.cs Actions.cs Voice.cs Sprite.cs Motion.cs Clips.cs Mail.cs Routines.cs Companion.cs Gallery.cs Glass.cs Panel.cs Ui.cs -resource:Sequoia.xaml,Sequoia.xaml -resource:../dist/atlas.bin,atlas.bin
+ compile_mochi -win32manifest:Mochi.manifest "$@" -r:"$f/System.Runtime.WindowsRuntime.dll" -r:"$f/System.Runtime.dll" -r:"$f/System.Numerics.Vectors.dll" -r:"$m/Windows.UI.winmd" -r:"$m/Windows.Foundation.winmd" -r:"$m/Windows.Graphics.winmd" -r:"$m/Windows.System.winmd" Backdrop.cs Room.cs Services.cs Update.cs Models.cs AudioMeter.cs Bond.cs Characters.cs Interact.cs Play.cs DesktopControl.cs DesktopAgent.cs Pet.cs Friends.cs Pairing.cs Actions.cs Voice.cs Sprite.cs Motion.cs Clips.cs Mail.cs Routines.cs Companion.cs Gallery.cs Glass.cs Panel.cs Ui.cs -resource:Sequoia.xaml,Sequoia.xaml -resource:../dist/atlas.bin,atlas.bin
 }
 build_pet -target:winexe -out:../dist/Mochi.exe
 if [[ "${1:-}" == test ]]; then

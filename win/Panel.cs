@@ -346,7 +346,7 @@ partial class Pet
         Action[] targets = { Menu, CharacterHub, Chat, Inbox, Tools, Settings, Companion, Routines };
         int activeIndex = Array.IndexOf(names, title);
         if (activeIndex < 0)
-            activeIndex = title == "接星星" || title == "动作预览" ? 0 : 3;
+            activeIndex = title == "接星星" || title == "动作预览" || title == "猜拳大作战" ? 0 : 3;
         for (int i = 0; i < names.Length; i++)
         {
             if (i == 0 || i == 5)
