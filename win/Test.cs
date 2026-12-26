@@ -1,0 +1,528 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Threading.Tasks;
+using System.Threading;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Threading;
+using System.Windows.Controls;
+using System.Windows.Media;
+class Test
+{
+    static readonly Stopwatch clock = Stopwatch.StartNew();
+    [DllImport("user32.dll")]
+    static extern uint GetGuiResources(IntPtr process, uint flags);
+    public static void Step(string msg)
+    {
+        Console.WriteLine("[{0,5}ms] {1}", clock.ElapsedMilliseconds, msg);
+    }
+    public static uint GuiObjects(uint flags)
+    {
+        return GetGuiResources(Process.GetCurrentProcess().Handle, flags);
+    }
+    static void Check(bool ok, string msg)
+    {
+        if (!ok)
+            throw new Exception(msg);
+        Console.WriteLine("PASS " + msg);
+    }
+    [STAThread]
+    static int Main()
+    {
+        Options.file = Path.Combine(Path.GetTempPath(), "mochi-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Step("start network and protocol tests");
+            Run().GetAwaiter().GetResult();
+            System.Windows.Media.RenderOptions.ProcessRenderMode =
+                System.Windows.Interop.RenderMode.SoftwareOnly;
+            var app = new Application();
+            var pet = new Pet();
+            app.DispatcherUnhandledException += (s, e) =>
+            {
+                Console.WriteLine("FAIL " + e.Exception.GetType() + " " + e.Exception.Message + " " +
+                                  e.Exception.StackTrace);
+                Environment.Exit(1);
+            };
+
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            timer.Tick += (s, e) =>
+            {
+                Console.WriteLine("Test WS MiB " + Process.GetCurrentProcess().WorkingSet64 / 1048576.0);
+                timer.Stop();
+                pet.Close();
+            };
+            pet.Loaded += (s, e) => pet.Dispatcher.BeginInvoke(new Action(() =>
+                                                                          {
+                                                                              pet.TestUi();
+                                                                              timer.Start();
+                                                                          }));
+            app.Run(pet);
+            return 0;
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine(e);
+            return 1;
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(Options.file))
+                    File.Delete(Options.file);
+                if (File.Exists(Options.file + ".mail"))
+                    File.Delete(Options.file + ".mail");
+            }
+            catch
+            {
+            }
+        }
+    }
+    static async Task Run()
+    {
+        string partial = "";
+        using (var c = new CancellationTokenSource(5000))
+        {
+            string transcript = await Gateway.Listen(x => partial = x, c.Token, () => new byte[3200], 18895);
+            Check(partial == "打开" && transcript == "打开画图", "Kalino protocol");
+        }
+        var api = new Options { Url = "http://127.0.0.1:18896/v1", Model = "mock", Key = "fake" };
+        Check(await new Brain().Ask(api, "hi") == "pong", "AI chat");
+        Check(Updater.ResolveRepo(new Options()) == "xingtongl5-cyber/mochi-pet",
+              "updater default repo binding");
+        Check(Updater.NormalizeRepo("demo/mochi") == "demo/mochi" &&
+                  Updater.NormalizeRepo("https://github.com/demo/mochi.git") == "demo/mochi" &&
+                  Updater.NormalizeRepo("not valid/repo/extra") == "",
+              "updater repo normalization");
+        Check(Updater.IsNewer("v9.9.9") && !Updater.IsNewer("v" + Updater.AppVersion) &&
+                  !Updater.IsNewer("v0.0.1"),
+              "updater semver comparison");
+        var release = await Updater.CheckAsync("demo/mochi", "http://127.0.0.1:18896");
+        Check(release.HasUpdate && release.Tag == "v9.9.9" && release.AssetName == "Mochi-Windows.zip",
+              "updater GitHub release check");
+        string fakeDir = Path.Combine(Path.GetTempPath(), "mochi-upd-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(fakeDir);
+        try
+        {
+            File.WriteAllText(Path.Combine(fakeDir, "Mochi.exe"), "OLD-MOCHI-EXE");
+            bool releasedHandle = false;
+            string installed = await Updater.DownloadAndApplyAsync(release, fakeDir, () => releasedHandle = true);
+            Check(releasedHandle && File.ReadAllText(installed) == "NEW-MOCHI-EXE-9.9.9" &&
+                      File.ReadAllText(Path.Combine(fakeDir, "Mochi.exe.old")) == "OLD-MOCHI-EXE" &&
+                      File.ReadAllText(Path.Combine(fakeDir, "WINDOWS.md")) == "release 9.9.9",
+                  "updater download, swap, and rollback backup");
+            Updater.CleanupPrevious(fakeDir);
+            Check(!File.Exists(Path.Combine(fakeDir, "Mochi.exe.old")) &&
+                      !Directory.Exists(Path.Combine(fakeDir, ".update")),
+                  "updater post-restart cleanup");
+        }
+        finally
+        {
+            if (Directory.Exists(fakeDir))
+                Directory.Delete(fakeDir, true);
+        }
+        var a = new Options { Relay = "http://127.0.0.1:17888", Room = Room.Token() };
+        var b = new Options { Relay = a.Relay, Room = a.Room };
+        a.Contacts = "B " + Friends.Code(b);
+        b.Contacts = "A " + Friends.Code(a);
+        using (var x = new Friends(a)) using (var y = new Friends(b))
+        {
+            var key = x.channels.Values.First();
+            var raw = key.Encode(new Packet { msg = "hello" });
+            Check(y.channels.Values.First().Decode(raw).msg == "hello", "ECDH");
+            raw[17] ^= 1;
+            Check(key.Decode(raw) == null, "tamper rejected");
+            var result = new TaskCompletionSource<string>();
+            var delivered = new TaskCompletionSource<bool>();
+            x.Receipt = (id, seq) =>
+            {
+                if (seq == "sample")
+                    delivered.TrySetResult(true);
+            };
+            await x.Send("好友 · B", "你好", "sample");
+            var listen = y.Watch("好友 · A", (keyId, n, m, seq) => result.TrySetResult(m), Console.WriteLine);
+            await Task.WhenAny(result.Task, Task.Delay(4000));
+            Check(result.Task.IsCompleted && result.Task.Result == "你好", "relay queued");
+            var reply = new TaskCompletionSource<string>();
+            var watch = x.Watch("好友 · B", (keyId, n, m, seq) => reply.TrySetResult(m), Console.WriteLine);
+            await Task.WhenAny(delivered.Task, Task.Delay(4000));
+            Check(delivered.Task.IsCompleted, "relay delivery acknowledgement");
+            await Task.Delay(300);
+            await y.Send("好友 · A", "back");
+            await Task.WhenAny(reply.Task, Task.Delay(4000));
+            Check(reply.Task.IsCompleted && reply.Task.Result == "back", "relay live");
+        }
+        using (var r = new Room(a)) using (var s = new Room(b))
+        {
+            var result = new TaskCompletionSource<string>();
+            s.Received = p => result.TrySetResult(p.msg);
+            var task = s.Listen();
+            r.Send("", "lan");
+            await Task.WhenAny(result.Task, Task.Delay(3000));
+            Check(result.Task.IsCompleted && result.Task.Result == "lan", "multicast");
+        }
+    }
+}
+partial class Pet
+{
+    static readonly bool saveShots = Environment.GetEnvironmentVariable("MOCHI_SHOTS") == "1";
+    void Pump()
+    {
+        Dispatcher.Invoke(DispatcherPriority.Background, new Action(() => {}));
+    }
+    void TestNewFeatures()
+    {
+        Test.Step("begin feature tests");
+        if (!QuietHour(0, 23, 7) || QuietHour(12, 23, 7) || QuietHour(12, 12, 12))
+            throw new Exception("quiet");
+        if (NormalizeTask("十分钟后提醒我喝水") != "提醒10分钟喝水" ||
+            NormalizeTask("团子请帮我专注二十五分钟") != "专注25分钟" ||
+            NormalizeTask("请打开 画图。") != "打开画图")
+            throw new Exception("speech normalization");
+        using (var pixels = new System.Drawing.Bitmap(48, 48))
+        {
+            using (var g = System.Drawing.Graphics.FromImage(pixels))
+            {
+                g.Clear(System.Drawing.Color.SkyBlue);
+                g.FillRectangle(System.Drawing.Brushes.ForestGreen, 0, 24, 48, 24);
+                if (!Scene.Describe(pixels).Contains("草地"))
+                    throw new Exception("landscape");
+                g.Clear(System.Drawing.Color.Black);
+                if (!Scene.Describe(pixels).Contains("暗"))
+                    throw new Exception("night");
+            }
+        }
+        o.Shortcuts.Add("示例目录", Environment.SystemDirectory);
+        if (Resolve("打开示例目录") == null || Commands(false).Contains("打开示例目录"))
+            throw new Exception("local shortcut");
+        o.Alarms.Add(new Alarm { When = DateTime.UtcNow.AddMinutes(15).Ticks, Message = "起身伸个懒腰",
+                                 Focus = true });
+        o.Save();
+        if (!Focusing || Options.Load().Alarms.Count != 1)
+            throw new Exception("focus");
+        Routines();
+        Shot("routines");
+        o.Alarms[0].When = DateTime.UtcNow.AddSeconds(-2).Ticks;
+        CheckTimers();
+        if (Focusing || Options.Load().Alarms.Count != 0)
+            throw new Exception("expired");
+        o.Shortcuts.Clear();
+        history.Add("我    今天寄出的信到哪里了？");
+        history.Add("团子    刚过云朵邮局，再翻过两座小山就到啦。");
+        Chat();
+        Shot("chatroom");
+        history.Clear();
+        Companion();
+        Shot("companion");
+        Config(true);
+        Shot("social");
+        o.MuteMail = true;
+        o.KeepMail = true;
+        var key = RoomKey("");
+        var item = Record(key, "房间", "今天下班后一起去公园吗？", true, "test-out");
+        Delivered(key, item.Seq);
+        Incoming(key, "小满", "去呀！我带上相机。", "test-a");
+        Incoming(key, "小满", "去呀！我带上相机。", "test-a");
+        Incoming(key, "小满", "六点钟，老地方见。", "test-b");
+        if (Unread != 2 || mail.Count != 3 || item.State != "已送达")
+            throw new Exception("messages");
+        mail.Clear();
+        LoadLetters();
+        if (mail.Count != 3 || Unread != 2 || mail[0].Body != "六点钟，老地方见。")
+            throw new Exception("mail DPAPI");
+        room = new Room(o, false);
+        Inbox();
+        Shot("inbox");
+        Conversation(key);
+        Shot("thread");
+        if (Unread != 0)
+            throw new Exception("read status");
+        dialog.Close();
+        room.Dispose();
+        room = null;
+        mail.Clear();
+        o.MuteMail = false;
+        o.KeepMail = false;
+        UpdateBadge();
+        Console.WriteLine("PASS timing, command grammar, local scene, private shortcuts, encrypted " +
+                          "history, unread, replies");
+    }
+    void Shot(string n)
+    {
+        dialog.UpdateLayout();
+        var im = new System.Windows.Media.Imaging.RenderTargetBitmap(
+            752, 532, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        im.Render(dialog);
+        if (!saveShots)
+            return;
+        var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(im));
+        using (var file = File.Create("dist/" + n + ".png")) enc.Save(file);
+    }
+    static System.Collections.Generic.IEnumerable<T> Controls<T>(DependencyObject root)
+        where T : DependencyObject
+    {
+        if (root is T)
+            yield return (T)root;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            foreach (var item in Controls<T>(VisualTreeHelper.GetChild(root, i)))
+                yield return item;
+    }
+    void ClickControl(string title)
+    {
+        dialog.UpdateLayout();
+        var button = Controls<Button>(dialog).Single(b => b.Content as string == title);
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+    void TestPreferences()
+    {
+        Test.Step("begin preference and interaction tests");
+        Menu();
+        dialog.UpdateLayout();
+        var slider = Controls<Slider>(dialog).Single();
+        slider.Value = 85;
+        if (o.Size != 85 || !Controls<TextBlock>(dialog).Any(t => t.Text == "85%"))
+            throw new Exception("Scale binding");
+        slider.Value = 100;
+        ClickControl("浅色");
+        if (Styles.dark || Options.Load().Theme != 1)
+            throw new Exception("Theme save");
+        ClickControl("深色");
+        if (!Styles.dark || Options.Load().Theme != 2)
+            throw new Exception("Dark theme");
+        Settings();
+        dialog.UpdateLayout();
+        var inputs = Controls<TextBox>(dialog).ToArray();
+        inputs.Single(t => t.Text == o.Model).Text = "test-model";
+        inputs.Last().Text = "https://github.com/demo/mochi.git";
+        Controls<PasswordBox>(dialog).Single().Password = "fake";
+        if (!Controls<Button>(dialog).Any(b => b.Content as string == "检查并更新") ||
+            !Controls<Button>(dialog).Any(b => b.Content as string == "打开发布页"))
+            throw new Exception("Update controls missing");
+        ClickControl("保存设置");
+        var saved = Options.Load();
+        if (saved.Key != "fake" || saved.Model != "test-model" || saved.Theme != 2 ||
+            saved.UpdateRepo != "demo/mochi")
+            throw new Exception("model save");
+        Settings();
+        ClickControl("陪伴与节能");
+        dialog.UpdateLayout();
+        var toggles = Controls<CheckBox>(dialog).ToArray();
+        var combos = Controls<ComboBox>(dialog).ToArray();
+        if (toggles.Length != 4 || combos.Length != 3)
+            throw new Exception("Companion controls");
+        foreach (var c in toggles)
+        {
+            var dot = (FrameworkElement)c.Template.FindName("dot", c);
+            if ((dot.HorizontalAlignment == HorizontalAlignment.Right) != (c.IsChecked == true))
+                throw new Exception("Toggle position");
+        }
+        toggles[0].IsChecked = false;
+        Pump();
+        if (!combos[0].IsLoaded)
+            throw new Exception("Combo not loaded");
+        combos[0].IsDropDownOpen = true;
+        Pump();
+        dialog.UpdateLayout();
+        if (!((System.Windows.Controls.Primitives.Popup)combos[0].Template.FindName("PART_Popup", combos[0]))
+                 .IsOpen)
+            throw new Exception("Combo popup");
+        if (!HasOpenDropDown(dialog))
+            throw new Exception("Open dropdown detection");
+        combos[0].SelectedIndex = 2;
+        combos[0].IsDropDownOpen = false;
+        if (HasOpenDropDown(dialog))
+            throw new Exception("Closed dropdown detection");
+        combos[1].SelectedIndex = 21;
+        ClickControl("保存偏好");
+        saved = Options.Load();
+        if (saved.Talk || saved.TalkMinutes != 15 || saved.QuietFrom != 21 || saved.Model != "test-model")
+            throw new Exception("Companion save");
+        Companion();
+        ClickControl("好友与局域网");
+        dialog.UpdateLayout();
+        Controls<Expander>(dialog).Single().IsExpanded = true;
+        ClickControl("生成随机房间码");
+        if (!Controls<TextBox>(dialog).Any(t => t.Text.Length >= 16))
+            throw new Exception("Room generator");
+        Console.WriteLine("PASS scale, themes, model, companion, switch positions, dropdown, LAN expander " +
+                          "and settings persistence");
+    }
+    void TestEdgeCases()
+    {
+        Test.Step("begin DPI, solid fallback, long contacts, restore, and leak tests");
+        // 1. DPI & negative multi-monitor rounding check (100%, 125%, 150%)
+        var b100 = GlassHost.ComputeBounds(new Point(100, 50), new Point(820, 550), 720);
+        if (b100.Width != 720 || b100.Height != 500 || b100.Diameter != 32)
+            throw new Exception("100% DPI bounds");
+        var b125 = GlassHost.ComputeBounds(new Point(125.4, 62.6), new Point(1025.4, 687.6), 720);
+        if (b125.X != 125 || b125.Y != 63 || b125.Width != 900 || b125.Height != 625 || b125.Diameter != 40)
+            throw new Exception("125% DPI bounds");
+        var bNeg = GlassHost.ComputeBounds(new Point(-1200.6, -20.4), new Point(-120.6, 729.6), 720);
+        if (bNeg.X != -1201 || bNeg.Y != -20 || bNeg.Width != 1080 || bNeg.Height != 750 || bNeg.Diameter != 48)
+            throw new Exception("150% negative monitor bounds");
+
+        // 2. Solid fallback (Windows transparency disabled) in light & dark modes
+        Styles.ForceTransparency = false;
+        try
+        {
+            foreach (int theme in new[] { 1, 2 })
+            {
+                o.Theme = theme;
+                Menu();
+                Pump();
+                Shot("solid-home-" + theme);
+                Settings();
+                Pump();
+                Shot("solid-settings-" + theme);
+                dialog.Close();
+            }
+        }
+        finally
+        {
+            Styles.ForceTransparency = null;
+        }
+
+        // 3. Long contacts list scrolling & edit action
+        var lines = Enumerable.Range(1, 10)
+                        .Select(i => "联系人" + i + " " + Friends.Code(new Options { Private = Friends.Create() }))
+                        .ToArray();
+        o.Contacts = string.Join("\n", lines);
+        Config(true);
+        Pump();
+        dialog.UpdateLayout();
+        var editButtons = Controls<Button>(dialog).Where(b => b.Content as string == "编辑").ToArray();
+        if (editButtons.Length != 10)
+            throw new Exception("Long contacts count: " + editButtons.Length);
+        var scroller = Controls<ScrollViewer>(dialog).First();
+        if (scroller.ScrollableHeight <= 0)
+            throw new Exception("Long contacts did not become scrollable");
+        Shot("contacts-long");
+        editButtons[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        dialog.UpdateLayout();
+        if (Controls<Button>(dialog).Count(b => b.Content as string == "编辑") != 9)
+            throw new Exception("Contact edit remove");
+        o.Contacts = "";
+        dialog.Close();
+
+        // 4. Restore default appearance (恢复团子)
+        Cat.Video("");
+        o.Clip = "missing.mochi";
+        o.Skin = "missing.png";
+        Settings();
+        ClickControl("恢复团子");
+        if (o.Clip != "" || o.Skin != "")
+            throw new Exception("Restore cleared options");
+        if (File.Exists(Cat.BundledPath) && Cat.ClipCount != 8)
+            throw new Exception("Restore bundled clips");
+        dialog.Close();
+
+        // 5. Measure page-switch reuse latency & repeated open/close resource release
+        var sw = Stopwatch.StartNew();
+        Settings();
+        long tOpenGlass = sw.ElapsedMilliseconds;
+        sw.Restart();
+        Companion();
+        long tSwitchGlass = sw.ElapsedMilliseconds;
+        Pump();
+        dialog.Close();
+        Console.WriteLine("Timing glass: initial open={0}ms, page switch={1}ms", tOpenGlass, tSwitchGlass);
+
+        Pump();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        uint gdiBefore = Test.GuiObjects(0);
+        uint userBefore = Test.GuiObjects(1);
+        for (int i = 0; i < 6; i++)
+        {
+            Menu();
+            Settings();
+            Companion();
+            Config(true);
+            dialog.Close();
+        }
+        Pump();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        uint gdiAfter = Test.GuiObjects(0);
+        uint userAfter = Test.GuiObjects(1);
+        int gdiDelta = (int)gdiAfter - (int)gdiBefore;
+        int userDelta = (int)userAfter - (int)userBefore;
+        Console.WriteLine("Resource check (6 full open/close, 24 pages): GDI {0}->{1} ({2:+#;-#;0}), USER {3}->{4} ({5:+#;-#;0})",
+                          gdiBefore, gdiAfter, gdiDelta, userBefore, userAfter, userDelta);
+        if (gdiDelta > 10 || userDelta > 10)
+            throw new Exception("GUI resource leak detected");
+        Console.WriteLine("PASS DPI bounds, solid fallback, long contacts scroll, restore skin, and resource release");
+    }
+    public void TestUi()
+    {
+        o.Theme = 1;
+        TestNewFeatures();
+        foreach (var cmd in Commands())
+            if (Resolve(cmd) == null)
+                throw new Exception(cmd);
+        if (Resolve("打开任意路径.exe") != null)
+            throw new Exception();
+        Test.Step("render light pages");
+        Menu();
+        Shot("home");
+        if (File.Exists(Cat.BundledPath))
+        {
+            if (Cat.ClipCount != 8)
+                throw new Exception("missing animation");
+            Gallery();
+            Shot("gallery");
+            Console.WriteLine("PASS auto-loaded all eight Muse clips");
+        }
+        Game();
+        Shot("game");
+        Chat();
+        Shot("chat");
+        Inbox();
+        Shot("friends");
+        Settings();
+        Shot("settings");
+        Tools();
+        Shot("tools");
+        Test.Step("render dark pages");
+        o.Theme = 2;
+        Menu();
+        Shot("home-dark");
+        Companion();
+        Shot("companion-dark");
+        Settings();
+        Shot("settings-dark");
+        Config(true);
+        Shot("social-dark");
+        Tools();
+        Shot("tools-dark");
+        Inbox();
+        Shot("inbox-dark");
+        Chat();
+        Shot("chat-dark");
+        Routines();
+        Shot("routines-dark");
+        TestPreferences();
+        TestEdgeCases();
+        if (dialog != null)
+            dialog.Close();
+        Console.WriteLine("PASS UI and " + Commands().Length + " actions");
+        var image = new System.Windows.Media.Imaging.RenderTargetBitmap(
+            280, 379, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        UpdateLayout();
+        image.Render(this);
+        if (saveShots)
+        {
+            var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(image));
+            using (var f = File.Create("dist/preview.png")) png.Save(f);
+        }
+        Test.Step("UI tests finished");
+    }
+}
